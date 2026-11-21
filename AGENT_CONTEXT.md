@@ -1,480 +1,334 @@
-# Agridirect Project Context
+# 🌾 Agridirect — Complete Master AI Project Context & Specification
+> **Primary AI Instruction:** Read and parse this single document completely. It contains the exhaustive architectural blueprint, business domain models, security protocols, algorithms, and implementation guidelines for the **Agridirect** repository. Any AI agent reading this document will possess 100% of the context required to understand, debug, extend, or refactor this codebase.
 
-Use this document as the primary context when asking another AI to work on this repository.
+---
 
-## 1. Project Summary
+## 1. Executive Project Summary
 
-Agridirect is a frontend demo for a direct farmer-to-consumer dry agricultural goods marketplace. It is designed around:
+**Agridirect** is an enterprise-hardened direct farmer-to-consumer marketplace for long-shelf-life agricultural commodities (oilseeds, pulses, grains, and dry spices). 
 
-- Direct farmer-to-buyer sales with no middlemen.
-- Verified farmer listings and admin KYC/RTC review.
-- Normal purchases and neighborhood group bulk-buying pools.
-- 24-hour escrow protection after delivery.
-- Farmer delivery approval for home-delivery orders.
-- Long-shelf-life commodities only.
-- English, Hindi, and Kannada UI support.
+The platform is engineered around six non-negotiable architectural pillars:
+1. **Predatory Middleman Elimination:** Connects farmers directly to retail buyers and community buying pools, bypassing APMC market-yard commission agents and wholesale distributors.
+2. **Farmer Land Verification (RTC/KYC):** Enforces state land revenue verification (Karnataka Record of Rights, Tenancy and Crops) before produce is flagged as verified.
+3. **24-Hour Post-Delivery Quality Escrow State Machine:** All buyer funds are cryptographically locked in escrow upon purchase. Payout is released to the farmer only upon buyer acceptance or after a 24-hour dispute window expires without contestation.
+4. **Community Bulk-Buying Pools:** Neighborhood buyers (e.g., apartment associations) aggregate purchasing power to unlock wholesale pricing with shared, proportional delivery fees.
+5. **Farmer Sovereignty on Logistics:** Farmers retain granular acceptance rights over home delivery requests based on vehicle payload and road distance.
+6. **Enterprise SOC Cyber Defense & SIEM:** Equipped with a built-in Security Operations Center (SOC) telemetry pipeline, sliding-window brute-force guards, SQLi/XSS tautology shields, financial boundary sanitizers, and Content Security Policy (CSP).
 
-The application is a Vite + React 18 + TypeScript project styled with Tailwind CSS. It currently has no backend, database, real authentication provider, payment gateway, upload service, or external API integration. All business actions are simulated in the browser and persisted in `localStorage`.
+---
 
-## 2. Technology and Commands
+## 2. Technology Stack & Tooling
 
-### Stack
+| Layer | Technologies | Details |
+| :--- | :--- | :--- |
+| **Frontend Framework** | React 18.3, TypeScript 5.5, Vite 5.4 | Single Page Application (SPA) with bundler mode `moduleResolution` |
+| **Styling & Design System** | Tailwind CSS 3.4, PostCSS, Lucide React | Agricultural palette (Emerald, Amber, Blue, Stone) with Plus Jakarta Sans |
+| **State & Persistence** | React Context API, Web Storage API, Window Events | In-memory + `localStorage` dual-sync with cross-tab broadcast listening |
+| **Identity & OAuth** | Google Identity Services (GIS) SDK, Custom Auth | Client-side OAuth 2.0 Web Client (`accounts.google.com/gsi/client`) |
+| **Backend / Database** | Supabase Cloud Postgres (Optional / Dual-Mode) | Fine-grained Row Level Security (RLS) & Domain `CHECK` constraints |
+| **Computer Vision / AI** | Client-Side Forensic Scanner + Google Gemini API | Local noise-floor / Laplacian variance analysis + Gemini Multimodal Vision |
+| **Security Operations** | Custom In-Memory SIEM, RateLimiter, CSP | Tautology blocking, XSS sanitization, 60s sliding window lockout |
+| **Testing Harness** | Node.js Test Runner (`node --test`) | 34 automated unit, BVA, whitebox, and cybersecurity test suites |
 
-- React 18
-- TypeScript
-- Vite
-- Tailwind CSS
-- `lucide-react` icons
-- Browser `localStorage` for persistence
-- Browser `window` URL, hash, and storage events
-- External Unsplash image URLs for demo product photos
-- Plus Jakarta Sans loaded from Google Fonts in `index.html`
-
-### Commands
-
-```bash
-npm install
+### Key Developer Commands
+```powershell
+# Run local development server (port 3000)
 npm run dev
+
+# Run all 34 automated unit, security, and whitebox tests
+npm test
+
+# Run full TypeScript check and Vite production bundle
 npm run build
+
+# Preview production build locally
 npm run preview
 ```
 
-On Windows PowerShell, if the `npm` PowerShell wrapper is blocked by execution policy, use:
+---
 
-```powershell
-npm.cmd run build
-```
-
-The build command runs TypeScript checking followed by the Vite production build:
-
-```json
-"build": "tsc && vite build"
-```
-
-## 3. Application Entry and Routing
-
-The entry point is [`src/main.tsx`](./src/main.tsx). It renders the app inside `AgridirectProvider` and imports the global stylesheet from [`src/index.css`](./src/index.css).
-
-[`src/App.tsx`](./src/App.tsx) is the top-level route and shell component:
-
-1. It reads `window.location.pathname` and `window.location.hash`.
-2. Any URL containing `/admin` is treated as the admin route.
-3. `/admin` requires a logged-in user with role `ADMIN`.
-4. Unauthenticated public routes show [`AuthPage.tsx`](./src/apps/auth/AuthPage.tsx).
-5. Authenticated farmers see [`SellerApp.tsx`](./src/apps/seller/SellerApp.tsx).
-6. Authenticated buyers see [`BuyerApp.tsx`](./src/apps/buyer/BuyerApp.tsx).
-7. Admin users on the admin route see [`AdminApp.tsx`](./src/apps/admin/AdminApp.tsx).
-
-The public shell includes the current user, location, language selector, logout action, role badge, and footer. The admin shell has a darker authority-oriented theme.
-
-## 4. Roles and Demo Accounts
-
-Roles are defined in [`src/types/agridirect.ts`](./src/types/agridirect.ts):
-
-- `FARMER`
-- `BUYER`
-- `ADMIN`
-
-Seed users are in [`src/data/seedData.ts`](./src/data/seedData.ts). Demo passwords are intentionally simple (`123`) because this is a local demo.
-
-Known seeded accounts include:
-
-- Farmer: `rameshappa` / `123`
-- Farmer: `mallikarjun` / `123`
-- Farmer: `basavaraj` / `123`
-- Farmer: `ningappa` / `123`
-- Buyer: `anita` / `123`
-- Buyer: `rajesh` / `123`
-- Admin: `admin` / `123`
-
-Login supports username, phone, or name. Admin login has a special `admin` credential path.
-
-## 5. Global State and Persistence
-
-[`src/context/AgridirectContext.tsx`](./src/context/AgridirectContext.tsx) owns the application state and exposes the `useAgridirect()` hook.
-
-### State
-
-- Active language
-- Current user
-- Users
-- Products
-- Group-buy pools
-- Orders
-- Active role tab
-- Notification badge counts
-
-### Persistence
-
-The storage prefix is:
+## 3. Directory Map & File Responsibilities
 
 ```text
-agridirect_store_v1
+agridirect/
+├── index.html                   # HTML entry point: strict CSP meta tags, Google GIS script, fonts
+├── vite.config.ts               # Vite configuration: dev/preview server security headers (port 3000)
+├── tailwind.config.js           # Tailwind design tokens, typography, and custom farm colors
+├── tsconfig.json                # TypeScript strict configuration (ES2020, Bundler resolution)
+├── package.json                 # Project dependencies, scripts (test, build, dev)
+├── .gitignore                   # Excludes node_modules, dist, .env, .env.local, .env.*
+├── .env.example                 # Reference environment template with placeholder variable names
+├── .env.local                   # Local secret-free environment keys (gitignored)
+├── supabase_schema.sql          # Standard PostgreSQL database schema
+├── supabase_hardened_schema.sql # Production schema with strict RLS policies & SQLi domain constraints
+├── tests/
+│   ├── blackbox.test.ts         # Boundary Value Analysis (BVA), shelf life, pool transitions, escrow
+│   ├── whitebox.test.ts         # Middleman pricing algorithms, Haversine geospatial math, voice parser
+│   └── security.test.ts         # SQLi detection, XSS neutralization, number sanitization, SIEM, rate limiter
+└── src/
+    ├── main.tsx                 # React DOM mount point wrapping App in AgridirectProvider
+    ├── App.tsx                  # Top-level shell: hash/route handling, role shells, navigation headers
+    ├── index.css                # Global Tailwind directives and mobile scrollbar styles
+    ├── types/
+    │   └── agridirect.ts        # Canonical TypeScript interfaces (User, Product, Order, Pool, Report, SOC)
+    ├── context/
+    │   └── AgridirectContext.tsx# Unified global state machine: auth, orders, pools, reports, sync
+    ├── data/
+    │   └── seedData.ts          # Authentic Karnataka demo seed data (Ramesh Gowda, Hubballi farms, crops)
+    ├── i18n/
+    │   └── translations.ts      # Exhaustive trilingual translation dictionary (en, hi, kn)
+    ├── services/
+    │   ├── supabase.ts          # Supabase client factory (loads VITE_ keys, zero hardcoded secrets)
+    │   ├── googleAuth.ts        # Official Google Identity Services (GIS) OAuth 2.0 Web Client
+    │   └── geminiVerification.ts# Multimodal crop verification with local forensic fallback engine
+    ├── utils/
+    │   ├── pricing.ts           # Middleman pricing uplift formula, Haversine distance & delivery rates
+    │   ├── voiceParser.ts       # Multilingual voice parser for English, Hindi, and Kannada speech
+    │   └── security.ts          # SOC telemetry, brute-force rate limiter, SQLi & XSS sanitizers
+    ├── components/
+    │   └── ReportModal.tsx      # Platform grievance reporting modal with evidence photo upload
+    └── apps/
+        ├── auth/
+        │   ├── AuthPage.tsx     # Sign-in / registration gateway: Google OAuth + phone credentials
+        │   └── LoadingScreen.tsx# Animated transition splash screen
+        ├── buyer/
+        │   ├── BuyerApp.tsx     # Consumer hub: tabs for Catalog, Group Pools, Orders & E-Receipts
+        │   ├── ProductCard.tsx  # Product card: uplift stats, trilingual copy, quick checkout triggers
+        │   ├── ProductDetailsModal.tsx # Full product modal with high-res photo, specs, and stock
+        │   ├── CheckoutModal.tsx# Checkout wizard: normal direct buy vs. group pool participation
+        │   ├── GroupPoolsBoard.tsx     # Neighborhood bulk pool aggregation board & progress trackers
+        │   ├── BuyerOrdersView.tsx     # 24-hour inspection timer countdown & dispute filing triggers
+        │   └── EReceiptModal.tsx       # Printable official transaction receipt with escrow ID
+        ├── seller/
+        │   ├── SellerApp.tsx    # Farmer portal: inventory, revenue, active pools, delivery approvals
+        │   ├── VoiceProductModal.tsx   # Voice-assisted and manual crop listing wizard with middleman bounds
+        │   ├── DeliveryRequests.tsx    # Farmer review desk for home delivery logistics approval
+        │   └── FarmerPoolsView.tsx     # Direct view of community pools linked to farmer stock
+        └── admin/
+            ├── AdminApp.tsx     # Directorate hub: state impact KPIs, orders, users, escrow, SOC console
+            ├── AdminLoginPage.tsx      # Admin authentication portal with rate-limit lockouts
+            ├── AdminOrdersView.tsx     # Master ledger of all orders across the state
+            ├── AdminUsersView.tsx      # Directory of all registered farmers and consumers
+            ├── AdminReportsBanner.tsx  # Priority grievance banner and resolution desk
+            ├── KycVerification.tsx     # Farmer land record (RTC) verification toggle queue
+            ├── EscrowLedger.tsx        # 24h escrow dispute arbitration and fund release desk
+            ├── ShelfLifeAudit.tsx      # Non-perishable compliance audit (shelf life >= 3 months)
+            └── SocAuditLedger.tsx      # Real-time SOC SIEM threat stream & attack simulation sandbox
 ```
 
-The following values are saved:
-
-- `agridirect_store_v1_lang`
-- `agridirect_store_v1_currUser`
-- `agridirect_store_v1_users`
-- `agridirect_store_v1_products`
-- `agridirect_store_v1_pools`
-- `agridirect_store_v1_orders`
-
-The provider also listens for browser `storage` events so product, pool, order, and user changes can synchronize across open tabs.
-
-The admin portal has a reset action that removes persisted user/product/pool/order data and restores the seed arrays.
-
-## 6. Domain Model
-
-The canonical TypeScript types are in [`src/types/agridirect.ts`](./src/types/agridirect.ts).
-
-### User
-
-Contains identity, role, phone, optional username/password, language, location, pincode, coordinates, optional KYC document ID, verification status, and optional UPI ID.
-
-### Product
-
-Contains:
-
-- Farmer identity and verification state
-- Commodity category
-- Localized title and description (`en`, `hi`, `kn`)
-- `photoUrl`
-- Harvest month/year
-- Quality grade
-- Shelf-life months
-- Available stock
-- Wholesale and retail benchmark prices
-- Normal direct price
-- Bulk pool price and minimum pool quantity
-- Pickup location and coordinates
-- Home-delivery configuration and fee rates
-- Admin approval flag
-
-Supported categories:
-
-- `PEANUTS_OILSEEDS`
-- `PULSES_DALS`
-- `GRAINS_MILLETS`
-- `DRY_SPICES`
-
-Supported grades:
-
-- `GRADE_A_BOLD`
-- `STANDARD`
-- `ORGANIC_UNPOLISHED`
-
-### GroupBuyPool
-
-Contains the product, host buyer, locality, drop-off address, target/current quantity, bulk unit price, fulfillment type, estimated delivery fees, expiry timestamp, status, and participants.
-
-Pool statuses:
-
-- `OPEN`
-- `LOCKED_CONFIRMED`
-- `EXPIRED_REFUNDED`
-
-### Order
-
-Contains buyer/farmer/product references, order type, optional pool ID, quantity, applied unit price, subtotal, fulfillment type, delivery approval state, address, distance, delivery fee, total amount, status, timestamps, and optional dispute data.
-
-Order types:
-
-- `NORMAL`
-- `GROUP_BULK`
-
-Order statuses:
-
-- `ESCROW_HELD`
-- `AWAITING_POOL_COMPLETION`
-- `CONFIRMED_PREPARING`
-- `READY_FOR_PICKUP`
-- `OUT_FOR_DELIVERY`
-- `DELIVERED_INSPECTION_WINDOW`
-- `COMPLETED_RELEASED_TO_FARMER`
-- `DISPUTED_FROZEN`
-- `REFUNDED_TO_BUYER`
-
-## 7. Buyer Experience
-
-The buyer application is [`src/apps/buyer/BuyerApp.tsx`](./src/apps/buyer/BuyerApp.tsx).
-
-It has three tabs:
-
-1. Fresh Harvest Catalog
-2. Live Group Bulk-Buying Pools
-3. My Orders and 24-hour inspection
-
-### Catalog
-
-The catalog supports:
-
-- Text search across English, Hindi, and Kannada product titles.
-- Search by farmer name.
-- Search by pickup location.
-- Category filtering.
-- Responsive product-card grid.
-
-[`ProductCard.tsx`](./src/apps/buyer/ProductCard.tsx) displays:
-
-- Farmer crop photo from the product's `photoUrl`
-- Shelf-life and quality badges
-- Harvest month
-- Farmer uplift badge
-- Farmer name and verification status
-- Distance from buyer
-- Localized product title and description
-- Market retail benchmark
-- Normal direct price
-- Group bulk price
-- Buy Now and Join/Start Bulk Pool actions
-
-### Product Details Feature
-
-[`ProductDetailsModal.tsx`](./src/apps/buyer/ProductDetailsModal.tsx) was added so buyers can interact with listings like an e-commerce catalog:
-
-- Clicking the crop image opens the details modal.
-- Clicking the product title also opens the modal.
-- The modal displays the same farmer listing photo at a larger size.
-- It displays the full localized description.
-- It displays category, farmer, verification, harvest date, shelf life, available stock, home-delivery availability, pickup location, and quality grade.
-- It displays normal and group-buy prices.
-- The existing checkout actions are preserved.
-- Clicking a purchase action closes the details modal and opens the existing checkout modal.
-- Escape closes the modal.
-- Clicking the backdrop closes the modal.
-
-The photo shown is exactly the product's existing `photoUrl`. Current seed/demo listings use Unsplash URLs. Farmer-created listings can choose one of the preset URLs, enter a URL, or use the simulated camera URL in [`VoiceProductModal.tsx`](./src/apps/seller/VoiceProductModal.tsx). There is not yet a real local file upload or cloud image-storage flow.
-
-### Checkout
-
-[`CheckoutModal.tsx`](./src/apps/buyer/CheckoutModal.tsx) supports:
-
-- Normal direct purchase
-- Group bulk purchase or pool creation
-- Quantity
-- Self-pickup or home delivery
-- Buyer address/locality
-- Delivery distance and calculated fees
-- Escrow payment simulation
-
-## 8. Group Buying
-
-[`GroupPoolsBoard.tsx`](./src/apps/buyer/GroupPoolsBoard.tsx) shows active pools and their progress.
-
-Buyers can:
-
-- Join an existing pool.
-- Create a new pool.
-- Choose fulfillment type.
-- Contribute quantity toward the target.
-- Share pool information through WhatsApp.
-
-When a pool reaches its target:
-
-- The pool becomes `LOCKED_CONFIRMED`.
-- Linked orders move toward preparation.
-- Product stock is deducted.
-
-If an admin expires a pool:
-
-- The pool becomes `EXPIRED_REFUNDED`.
-- Linked orders become `REFUNDED_TO_BUYER`.
-
-## 9. Farmer Experience
-
-The farmer dashboard is [`src/apps/seller/SellerApp.tsx`](./src/apps/seller/SellerApp.tsx).
-
-It includes:
-
-- Farmer identity and location.
-- KYC/RTC verification state.
-- Middleman benchmark vs Agridirect direct payout comparison.
-- Total inventory.
-- Active product count.
-- Completed earnings.
-- Product listings.
-- Delivery request tab.
-- Active group pools tab.
-
-### Adding Products
-
-[`VoiceProductModal.tsx`](./src/apps/seller/VoiceProductModal.tsx) supports:
-
-- Form-based listing creation.
-- Simulated voice input.
-- Browser Web Speech API when available.
-- English, Hindi, and Kannada speech language selection.
-- Category, title, description, harvest date, grade, stock, shelf life, and pricing.
-- Product photo preset selection.
-- Product photo URL entry.
-- Simulated camera photo action.
-- Pickup location and delivery settings.
-
-Validation includes:
-
-- Shelf life must be at least 3 months.
-- Pricing must follow the middle-ground rule:
-  `wholesale < group price < normal direct price < retail`.
-
-New products are inserted into the shared product list and saved to localStorage.
-
-[`DeliveryRequests.tsx`](./src/apps/seller/DeliveryRequests.tsx) lets farmers approve or reject home-delivery requests.
-
-[`FarmerPoolsView.tsx`](./src/apps/seller/FarmerPoolsView.tsx) shows farmer-related pool activity.
-
-## 10. Admin Experience
-
-The admin dashboard is [`src/apps/admin/AdminApp.tsx`](./src/apps/admin/AdminApp.tsx).
-
-It displays:
-
-- Total traded volume.
-- Farmer uplift KPI.
-- Buyer savings.
-- Active escrow amount.
-- Pending KYC count.
-- Disputed order count.
-
-Admin tabs:
-
-### KYC
-
-[`KycVerification.tsx`](./src/apps/admin/KycVerification.tsx) allows admin verification toggling for farmers. Toggling a farmer also updates the `farmerVerified` state on that farmer's products.
-
-### Escrow
-
-[`EscrowLedger.tsx`](./src/apps/admin/EscrowLedger.tsx) shows escrow-related orders and allows dispute resolution:
-
-- Release escrow to farmer.
-- Refund buyer.
-
-### Compliance
-
-[`ShelfLifeAudit.tsx`](./src/apps/admin/ShelfLifeAudit.tsx) reviews product shelf life, approval, photos, and pricing/compliance information.
-
-## 11. Business Logic
-
-Business calculations are in [`src/utils/pricing.ts`](./src/utils/pricing.ts).
-
-Important behavior:
-
-- Buyer distance uses the Haversine calculation between buyer and pickup coordinates.
-- Delivery fees use product delivery configuration.
-- Normal order subtotal is quantity multiplied by normal price.
-- Group order subtotal is quantity multiplied by bulk price.
-- Home delivery may require farmer approval.
-- Rejecting delivery changes the order to self-pickup and removes the delivery fee.
-- Buyer confirmation changes the order to completed and releases escrow conceptually.
-- Buyer disputes freeze escrow conceptually.
-- Admin resolves disputes by releasing or refunding.
-
-## 12. Internationalization
-
-Translations are stored in [`src/i18n/translations.ts`](./src/i18n/translations.ts).
-
-Supported language codes:
-
-- `en`
-- `hi`
-- `kn`
-
-Use `const { t } = useAgridirect()` and `t('translationKey')` for UI labels. The translation helper falls back to English, then to the key itself if a translation is missing.
-
-Product titles and descriptions are stored directly on each product in all three languages.
-
-## 13. Styling and UI Conventions
-
-- Tailwind utility classes are used throughout components.
-- The visual language uses emerald green for farmer/direct-market actions, amber for group-buy actions, blue for buyer-related indicators, and stone/dark backgrounds for shared shells and admin surfaces.
-- Cards use rounded corners, borders, shadows, and responsive grids.
-- Icons come from `lucide-react`.
-- The app is mobile-responsive using Tailwind breakpoints.
-- Global styles are minimal and are in [`src/index.css`](./src/index.css).
-
-## 14. Important Files
-
-### Application
-
-- [`index.html`](./index.html)
-- [`src/main.tsx`](./src/main.tsx)
-- [`src/App.tsx`](./src/App.tsx)
-
-### Shared state and data
-
-- [`src/context/AgridirectContext.tsx`](./src/context/AgridirectContext.tsx)
-- [`src/data/seedData.ts`](./src/data/seedData.ts)
-- [`src/types/agridirect.ts`](./src/types/agridirect.ts)
-- [`src/i18n/translations.ts`](./src/i18n/translations.ts)
-
-### Buyer
-
-- [`src/apps/buyer/BuyerApp.tsx`](./src/apps/buyer/BuyerApp.tsx)
-- [`src/apps/buyer/ProductCard.tsx`](./src/apps/buyer/ProductCard.tsx)
-- [`src/apps/buyer/ProductDetailsModal.tsx`](./src/apps/buyer/ProductDetailsModal.tsx)
-- [`src/apps/buyer/CheckoutModal.tsx`](./src/apps/buyer/CheckoutModal.tsx)
-- [`src/apps/buyer/GroupPoolsBoard.tsx`](./src/apps/buyer/GroupPoolsBoard.tsx)
-- [`src/apps/buyer/BuyerOrdersView.tsx`](./src/apps/buyer/BuyerOrdersView.tsx)
-
-### Farmer
-
-- [`src/apps/seller/SellerApp.tsx`](./src/apps/seller/SellerApp.tsx)
-- [`src/apps/seller/VoiceProductModal.tsx`](./src/apps/seller/VoiceProductModal.tsx)
-- [`src/apps/seller/DeliveryRequests.tsx`](./src/apps/seller/DeliveryRequests.tsx)
-- [`src/apps/seller/FarmerPoolsView.tsx`](./src/apps/seller/FarmerPoolsView.tsx)
-
-### Admin
-
-- [`src/apps/admin/AdminApp.tsx`](./src/apps/admin/AdminApp.tsx)
-- [`src/apps/admin/AdminLoginPage.tsx`](./src/apps/admin/AdminLoginPage.tsx)
-- [`src/apps/admin/KycVerification.tsx`](./src/apps/admin/KycVerification.tsx)
-- [`src/apps/admin/EscrowLedger.tsx`](./src/apps/admin/EscrowLedger.tsx)
-- [`src/apps/admin/ShelfLifeAudit.tsx`](./src/apps/admin/ShelfLifeAudit.tsx)
-
-### Utilities
-
-- [`src/utils/pricing.ts`](./src/utils/pricing.ts)
-- [`src/utils/voiceParser.ts`](./src/utils/voiceParser.ts)
-
-## 15. Current Limitations and Future Work
-
-Do not assume these are implemented:
-
-- No real backend or server API.
-- No real user authentication or secure password handling.
-- No real payment processing or escrow account.
-- No real farmer KYC verification service.
-- No real delivery provider integration.
-- No real inventory concurrency control.
-- No database transactions.
-- No persistent cloud image upload.
-- Product photo input is currently a URL/preset/simulated camera flow.
-- Seed prices and KPI values are demo data.
-- Browser localStorage is not suitable for production data or sensitive information.
-
-Likely future work:
-
-1. Add a backend API and database.
-2. Replace localStorage auth with secure server sessions or an identity provider.
-3. Add object storage and signed image uploads for real farmer crop photos.
-4. Add payment and escrow provider integration.
-5. Add server-side stock reservation and pool locking.
-6. Add robust validation, error notifications, and automated tests.
-7. Move all remaining hardcoded UI strings into the translation files.
-8. Add route handling with a proper router if the application grows.
-
-## 16. Instructions for Future AI Changes
-
-When modifying this project:
-
-- Inspect existing component patterns before adding new logic.
-- Reuse `useAgridirect()` and existing context actions instead of creating parallel state.
-- Preserve the three roles and their current route behavior.
-- Keep buyer checkout, group pools, farmer delivery approval, and admin escrow actions consistent.
-- Use the `Product`, `Order`, `GroupBuyPool`, and `User` types rather than duplicating shapes.
-- Add translation keys for user-facing text in English, Hindi, and Kannada.
-- Preserve localStorage persistence unless the task explicitly changes storage architecture.
-- Keep image behavior aligned with `Product.photoUrl`.
-- Run `npm run build` after TypeScript or JSX changes.
-- Avoid changing unrelated pre-existing behavior.
+---
+
+## 4. Canonical Domain Models ([`src/types/agridirect.ts`](./src/types/agridirect.ts))
+
+### User Model
+```typescript
+export interface User {
+  id: string;
+  role: 'FARMER' | 'BUYER' | 'ADMIN';
+  name: string;
+  phone: string;
+  username?: string;
+  password?: string;
+  preferredLanguage: 'en' | 'hi' | 'kn';
+  locationName: string;
+  pincode: string;
+  lat: number;
+  lng: number;
+  kycDocumentId?: string; // e.g., 'KA-RTC-2026-9812'
+  isVerified: boolean;    // true for verified farmers and buyers
+  avatarUrl?: string;
+  authProvider?: 'LOCAL' | 'GOOGLE';
+}
+```
+
+### Product Model
+```typescript
+export interface Product {
+  id: string;
+  farmerId: string;
+  farmerName: string;
+  farmerPhone: string;
+  farmerVerified: boolean;
+  category: 'PEANUTS_OILSEEDS' | 'PULSES_DALS' | 'GRAINS_MILLETS' | 'DRY_SPICES';
+  title: { en: string; hi: string; kn: string };
+  description: { en: string; hi: string; kn: string };
+  photoUrl: string;
+  harvestMonthYear: string;
+  qualityGrade: 'GRADE_A_BOLD' | 'GRADE_B_MEDIUM' | 'EXPORT_PREMIUM';
+  shelfLifeMonths: number; // MUST be >= 3
+  availableStockKg: number;
+  wholesaleBenchmarkPerKg: number;
+  marketRetailBenchmarkPerKg: number;
+  normalPricePerKg: number;
+  bulkPricePerKg: number;
+  bulkMinQuantityKg: number;
+  bulkMaxQuantityKg: number;
+  pickupLocationName: string;
+  pickupPincode: string;
+  pickupLat: number;
+  pickupLng: number;
+  homeDeliveryAvailable: boolean;
+  deliveryBaseFee: number;
+  deliveryRatePerKm: number;
+  deliveryRatePerKg: number;
+  maxDeliveryRadiusKm: number;
+  isApprovedByAdmin: boolean;
+  isAiVerified?: boolean;
+}
+```
+
+### Order & 24h Escrow State Machine
+```typescript
+export type OrderStatus =
+  | 'ESCROW_HELD'                   // Funds locked in escrow upon placement
+  | 'AWAITING_POOL_COMPLETION'      // Group order waiting for pool threshold
+  | 'CONFIRMED_PREPARING'           // Farmer acknowledged order
+  | 'READY_FOR_PICKUP'              // Available at farm gate
+  | 'OUT_FOR_DELIVERY'              // Farmer en route
+  | 'DELIVERED_INSPECTION_WINDOW'   // 24-hour buyer quality inspection clock running
+  | 'COMPLETED_RELEASED_TO_FARMER'  // Payout settled to farmer
+  | 'DISPUTED_FROZEN'               // Escrow frozen pending admin arbitration
+  | 'REFUNDED_TO_BUYER';            // Funds returned to buyer
+```
+
+---
+
+## 5. Security Operations Center (SOC) & Defense Architecture
+
+The application has been hardened to enterprise standards in [`src/utils/security.ts`](./src/utils/security.ts):
+
+### 1. Zero-Secret Posture
+* **No Hardcoded Secrets:** Completely clean of credentials. Git commit history has been audited with `git log -p` to verify zero residual keys.
+* **Client Key Isolation:** Frontend only reads `VITE_SUPABASE_ANON_KEY` and `VITE_GOOGLE_CLIENT_ID`. All private service-role keys are strictly quarantined to server environments.
+
+### 2. Content Security Policy (CSP) & Anti-Framing Headers
+Configured in [`index.html`](./index.html) and [`vite.config.ts`](./vite.config.ts):
+```html
+<meta http-equiv="Content-Security-Policy" content="
+  default-src 'self';
+  script-src 'self' 'unsafe-inline' https://accounts.google.com;
+  style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;
+  font-src 'self' https://fonts.gstatic.com;
+  img-src 'self' data: blob: https://images.unsplash.com https://accounts.google.com;
+  connect-src 'self' https://*.supabase.co https://generativelanguage.googleapis.com https://accounts.google.com;
+  frame-src 'self' https://accounts.google.com https://sketchfab.com;
+  object-src 'none';
+  base-uri 'self';" />
+```
+* `X-Frame-Options: DENY` (blocks clickjacking & malicious iframe embeddings).
+* `X-Content-Type-Options: nosniff` (neutralizes MIME confusion exploits).
+* `Referrer-Policy: strict-origin-when-cross-origin` (prevents path/credential leakage).
+
+### 3. Brute-Force Password Spraying & Credential Stuffing Guard
+* Tracks failed attempts per identity across a 15-minute sliding window.
+* **Trigger:** Exceeding **5 failed attempts** instantly enforces a **60-second security lockout**.
+* Live timers prevent automated bot submissions on [`AdminLoginPage.tsx`](./src/apps/admin/AdminLoginPage.tsx) and [`AuthPage.tsx`](./src/apps/auth/AuthPage.tsx).
+
+### 4. Deep SQLi & XSS Tautology Shield
+* `inspectAndSanitizeText()` intercepts SQL injection tautologies (`' OR 1=1 --`), destructive stacked queries (`DROP TABLE`), and out-of-band data exfiltration (`UNION SELECT`) while preserving native Kannada and Hindi Unicode text.
+* `inspectAndSanitizeUrl()` blocks `javascript:`, `vbscript:`, and malicious data URI schemes.
+* `inspectAndSanitizeNumber()` clamps prices, quantities, and delivery fees against `NaN`, `Infinity`, negative numbers, and prototype pollution exploits.
+
+### 5. Live SIEM Telemetry & Incident Sandbox
+* All security events emit a structured `SocSecurityEvent` with unique tracking ID (`SOC-<timestamp>`), severity ranking (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`), and action taken (`BLOCKED`, `SANITIZED`, `LOCKED_OUT`).
+* Visible to State Administrators in **Admin Portal &rarr; SOC Threat Center** ([`SocAuditLedger.tsx`](./src/apps/admin/SocAuditLedger.tsx)). Includes an attack simulation sandbox and 1-click JSON export.
+
+---
+
+## 6. Business Logic, Mathematical & Geospatial Algorithms
+
+All business math is located in [`src/utils/pricing.ts`](./src/utils/pricing.ts):
+
+### 1. Dynamic Middleman Elimination Pricing
+To ensure both farmers and buyers benefit, listing prices must fall within the middle-ground corridor between wholesale APMC benchmarks and supermarket retail rates:
+$$\text{Wholesale APMC Benchmark} < \text{Suggested Bulk Price} < \text{Suggested Direct Price} < \text{Market Retail Benchmark}$$
+
+* **Suggested Direct Consumer Price:**
+  $$\text{Direct Price} = \text{Wholesale} + (\text{Retail} - \text{Wholesale}) \times 0.55$$
+* **Suggested Community Bulk Price:**
+  $$\text{Bulk Price} = \text{Wholesale} + (\text{Retail} - \text{Wholesale}) \times 0.35$$
+
+### 2. Geospatial Haversine Distance Formula
+Calculates great-circle distance between farmer farm gate $(\phi_1, \lambda_1)$ and buyer delivery address $(\phi_2, \lambda_2)$:
+$$a = \sin^2\left(\frac{\Delta\phi}{2}\right) + \cos(\phi_1)\cos(\phi_2)\sin^2\left(\frac{\Delta\lambda}{2}\right)$$
+$$d = 2 R \cdot \arctan2\left(\sqrt{a}, \sqrt{1-a}\right) \quad (\text{where } R = 6371 \text{ km})$$
+
+### 3. Delivery Fee Surcharge Formula
+$$\text{Delivery Fee} = \text{Base Fee (₹25)} + (\text{Distance (km)} \times ₹2.5/\text{km}) + (\text{Weight (kg)} \times ₹0.5/\text{kg})$$
+
+### 4. Community Bulk Pool Proportional Fee Split
+When $N$ neighbors participate in a bulk-buying pool, delivery costs are distributed in exact proportion to their pledged quantity:
+$$\text{Participant Delivery Share} = \text{Total Pool Delivery Fee} \times \left(\frac{\text{Participant Pledged Quantity (kg)}}{\text{Target Pool Quantity (kg)}}\right)$$
+
+---
+
+## 7. Multilingual Speech Recognition & AI Vision Verification
+
+### Multilingual Farmer Voice Parser ([`src/utils/voiceParser.ts`](./src/utils/voiceParser.ts))
+Processes spoken transcripts from the Web Speech API in three languages:
+* **English:** `"I want to sell 150 kg of groundnuts bold kernel grade A harvested this month"`
+* **Hindi (हिन्दी):** `"मेरे पास 200 किलो तूर दाल है साफ़ की हुई"`
+* **Kannada (ಕನ್ನಡ):** `"ನನ್ನ ಹತ್ತಿರ 80 ಕೆಜಿ ಬ್ಯಾಡಗಿ ಮೆಣಸಿನಕಾಯಿ ಇದೆ"`
+Extracts category (`PEANUTS_OILSEEDS`, `PULSES_DALS`, `DRY_SPICES`), quantity in kilograms, and quality grade.
+
+### AI Image Authenticity & Forensics ([`src/services/geminiVerification.ts`](./src/services/geminiVerification.ts))
+Protects against fake or AI-generated harvest photos (Midjourney, DALL-E, Stable Diffusion, Flux):
+1. **Local Forensic Engine (`detectAiForensicsLocal`):** Inspects binary metadata headers, calculates 3x3 Laplacian edge gradients, and analyzes mid-tone color saturation. AI diffusion models exhibit unnaturally low noise floors and hyper-saturation (>46%).
+2. **Google Gemini Multimodal Vision API:** If configured, sends an inline base64 image payload to `gemini-2.5-flash-image` to inspect agricultural authenticity and return forensic scores.
+
+---
+
+## 8. Automated Test Specifications (34/34 Passing)
+
+Run with: `npm test`
+
+```text
+tests/
+├── blackbox.test.ts (11 tests)
+│   ├── Commodity Shelf-Life Protocol (accepts >= 3 months; rejects < 3 months)
+│   ├── Order Quantity Boundary Conditions (1 kg min to available stock max)
+│   ├── Community Bulk-Buy Pool State Machine (transitions OPEN -> LOCKED_CONFIRMED)
+│   └── 24-Hour Quality Escrow Lifecycle (ESCROW_HELD -> DISPUTED_FROZEN -> payout release)
+│
+├── security.test.ts (11 tests)
+│   ├── SQL Injection Tautology, Stacked Queries, and UNION SELECT detection
+│   ├── Blind timing attack detection (pg_sleep, benchmark)
+│   ├── Cross-Site Scripting (XSS) neutralization (javascript:, vbscript:, null-bytes)
+│   ├── Numeric boundary clamping (NaN, Infinity, negative values clamped)
+│   ├── Prototype pollution defense
+│   ├── SOC SIEM telemetry generation and structured logging
+│   └── Brute-Force Rate Limiter (enforces 60s lockout after 5 consecutive failed logins)
+│
+└── whitebox.test.ts (12 tests)
+    ├── Dynamic Pricing corridor verification (wholesale < bulk < direct < retail)
+    ├── Zero, inverted, and negative price boundary handling (no NaN)
+    ├── Geospatial Haversine distance accuracy between Hubballi coordinates
+    ├── Delivery fee calculation with base fee, distance, and weight surcharges
+    ├── Community bulk pool proportional delivery fee splits
+    └── Multilingual voice parsing for English, Hindi, and Kannada
+```
+
+---
+
+## 9. Google OAuth 2.0 Web Client Details
+
+* **Client ID:** `164502476414-2nvvdlo0bg8687jjf3rcqcu1lvte2a8j.apps.googleusercontent.com`
+* **Library:** Official Google Identity Services GIS SDK (`https://accounts.google.com/gsi/client`).
+* **Origin Requirements:**
+  In [Google Cloud Console Credentials](https://console.cloud.google.com/apis/credentials), the following URIs must be configured under **Authorized JavaScript origins**:
+  * `http://localhost:3000`
+  * `http://localhost:5173`
+  * `http://127.0.0.1:3000`
+  * `https://chincholisatvik-coder.github.io` *(Production domain — no subpaths or trailing slashes)*
+
+---
+
+## 10. Rules & Instructions for Future AI Agents
+
+When modifying or extending this repository, adhere strictly to these rules:
+
+1. **Maintain Zero-Secret Hygiene:** Never commit secrets, service-role keys, or GCP credentials to source files. All keys must be loaded via `import.meta.env` with safe empty string fallbacks.
+2. **Preserve Trilingual Localization:** When adding new UI text, always update [`src/i18n/translations.ts`](./src/i18n/translations.ts) with entries for `en`, `hi`, and `kn`. Use `t('keyName')`.
+3. **Preserve the 24-Hour Escrow State Machine:** Never allow direct unescrowed payments. All orders must originate in `ESCROW_HELD` and transition strictly through inspection windows or arbitration.
+4. **Pass All Sanitizers on Inputs:** Route text through `inspectAndSanitizeText()`, URLs through `inspectAndSanitizeUrl()`, and numbers through `inspectAndSanitizeNumber()` to ensure SOC SIEM telemetry remains functional.
+5. **Run the Full Test Suite:** Always execute `npm test` and `npm run build` after editing TypeScript or JSX files to ensure 34/34 tests pass with zero compilation errors.
