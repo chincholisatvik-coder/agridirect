@@ -18,7 +18,7 @@ export const AdminLoginPage: React.FC = () => {
   const { language, setLanguage, login, t } = useAgridirect();
 
   const [username, setUsername] = useState('admin');
-  const [password, setPassword] = useState('123');
+  const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [lockoutRemaining, setLockoutRemaining] = useState<number>(0);
 
@@ -57,7 +57,7 @@ export const AdminLoginPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-farm-dark flex flex-col justify-between text-stone-100 font-sans selection:bg-red-500 selection:text-white relative">
+    <div className="min-h-screen bg-farm-dark flex flex-col justify-between text-stone-100 font-sans selection:bg-red-500 selection:text-white relative overflow-y-auto overflow-x-hidden">
       {/* Top Header */}
       <header className="max-w-7xl w-full mx-auto px-4 py-4 flex items-center justify-between border-b border-stone-800/80 relative z-10 backdrop-blur-sm">
         <button

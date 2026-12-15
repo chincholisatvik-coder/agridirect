@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useAgridirect } from '../../context/AgridirectContext';
 import { GroupBuyPool, Product } from '../../types/agridirect';
+import { openExternalUrl } from '../../services/mobileBridge';
 
 interface GroupPoolsBoardProps {
   onJoinPool: (product: Product, pool: GroupBuyPool) => void;
@@ -43,8 +44,8 @@ export const GroupPoolsBoard: React.FC<GroupPoolsBoardProps> = ({ onJoinPool }) 
     }
 
     const whatsappUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`;
-    const opened = window.open(whatsappUrl, '_blank');
-    if (!opened && navigator.clipboard) {
+    openExternalUrl(whatsappUrl);
+    if (navigator.clipboard) {
       navigator.clipboard.writeText(text).then(() => {
         setCopiedPoolId(pool.id);
         setTimeout(() => setCopiedPoolId(null), 3000);

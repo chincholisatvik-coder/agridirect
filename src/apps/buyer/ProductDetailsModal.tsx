@@ -24,6 +24,7 @@ import { useAgridirect } from '../../context/AgridirectContext';
 import { Product } from '../../types/agridirect';
 import { calculateHaversineDistance } from '../../utils/pricing';
 import { ReportModal } from '../../components/ReportModal';
+import { registerBackButtonHandler } from '../../services/mobileBridge';
 
 interface ProductDetailsModalProps {
   product: Product | null;
@@ -52,12 +53,20 @@ export const ProductDetailsModal: React.FC<ProductDetailsModalProps> = ({
     if (!isOpen) return;
     setActivePhotoIndex(0);
 
+    const unregisterBack = registerBackButtonHandler('product-details-modal', () => {
+      onClose();
+      return true;
+    });
+
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose();
     };
 
     document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
+    return () => {
+      unregisterBack();
+      document.removeEventListener('keydown', handleKeyDown);
+    };
   }, [isOpen, onClose]);
 
   if (!isOpen || !product) return null;

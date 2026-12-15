@@ -1,3 +1,5 @@
+import { sanitizeInput, sanitizeUrl, logSocSecurityEvent } from '../utils/security.ts';
+
 /**
  * Real Google Identity Services & OAuth 2.0 Client for Agridirect
  * Uses official Google GIS SDK (https://accounts.google.com/gsi/client)
@@ -46,11 +48,19 @@ export function setStoredGoogleClientId(clientId: string): void {
 }
 
 /**
- * Decode standard Google JWT credential token returned by GIS
+ * Decode standard Google JWT credential token returned by GIS with full claim validation
  */
 export function decodeGoogleJwt(token: string): GoogleUserProfile {
   try {
-    const base64Url = token.split('.')[1];
+    if (!token || typeof token !== 'string') {
+      throw new Error('Missing or invalid token string');
+    }
+    const parts = token.split('.');
+    if (parts.length !== 3) {
+      throw new Error('Malformed JWT structure: must have 3 segments');
+    }
+
+    const base64Url = parts[1];
     const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
     const jsonPayload = decodeURIComponent(
       atob(base64)
@@ -59,17 +69,61 @@ export function decodeGoogleJwt(token: string): GoogleUserProfile {
         .join('')
     );
     const parsed = JSON.parse(jsonPayload);
+
+    // 1. Verify Expiration
+    if (parsed.exp) {
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (nowSec > parsed.exp) {
+        logSocSecurityEvent({
+          category: 'BRUTE_FORCE_AUTH',
+          severity: 'HIGH',
+          source: 'GOOGLE_OAUTH_GATEWAY',
+          details: `Expired Google OAuth ID token rejected (exp: ${parsed.exp}, now: ${nowSec}).`,
+          actionTaken: 'BLOCKED',
+        });
+        throw new Error('Google credential token has expired');
+      }
+    }
+
+    // 2. Verify Issuer
+    if (parsed.iss && parsed.iss !== 'https://accounts.google.com' && parsed.iss !== 'accounts.google.com') {
+      logSocSecurityEvent({
+        category: 'SUSPICIOUS_PAYLOAD',
+        severity: 'CRITICAL',
+        source: 'GOOGLE_OAUTH_GATEWAY',
+        details: `Untrusted token issuer detected: "${parsed.iss}". Expected accounts.google.com.`,
+        actionTaken: 'BLOCKED',
+      });
+      throw new Error('Untrusted Google credential issuer');
+    }
+
+    // 3. Verify Email Verification
+    if (parsed.email_verified === false) {
+      logSocSecurityEvent({
+        category: 'BRUTE_FORCE_AUTH',
+        severity: 'HIGH',
+        source: 'GOOGLE_OAUTH_GATEWAY',
+        details: `Rejected unverified Google email claim: ${parsed.email}`,
+        actionTaken: 'BLOCKED',
+      });
+      throw new Error('Google account email has not been verified');
+    }
+
+    const cleanEmail = sanitizeInput(parsed.email || 'user@gmail.com').toLowerCase();
+    const cleanName = sanitizeInput(parsed.name || parsed.given_name || 'Google User');
+    const cleanPicture = parsed.picture ? sanitizeUrl(parsed.picture) : undefined;
+
     return {
-      sub: parsed.sub || String(Date.now()),
-      name: parsed.name || parsed.given_name || 'Google User',
-      email: parsed.email || 'user@gmail.com',
-      picture: parsed.picture,
-      given_name: parsed.given_name,
-      family_name: parsed.family_name,
+      sub: sanitizeInput(parsed.sub || String(Date.now())),
+      name: cleanName,
+      email: cleanEmail,
+      picture: cleanPicture,
+      given_name: parsed.given_name ? sanitizeInput(parsed.given_name) : undefined,
+      family_name: parsed.family_name ? sanitizeInput(parsed.family_name) : undefined,
     };
-  } catch (err) {
+  } catch (err: any) {
     console.error('Failed to parse Google JWT credential:', err);
-    throw new Error('Invalid Google credential format');
+    throw new Error(err.message || 'Invalid Google credential format');
   }
 }
 

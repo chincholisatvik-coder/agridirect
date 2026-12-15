@@ -11,7 +11,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
   message = 'Powering Karnataka Agricultural Network...',
 }) => {
   return (
-    <div className="fixed inset-0 z-50 flex flex-col justify-between overflow-hidden bg-stone-950 font-sans text-stone-100 select-none">
+    <div className="fixed inset-0 z-50 flex flex-col justify-between overflow-y-auto overflow-x-hidden bg-stone-950 font-sans text-stone-100 select-none">
       {/* 3D Windmill Rotating Background */}
       <div className="absolute inset-0 z-0 pointer-events-none overflow-hidden">
         <iframe

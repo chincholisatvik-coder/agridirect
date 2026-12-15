@@ -45,6 +45,7 @@ import {
   setStoredGeminiApiKey,
   GeminiVerificationResult,
 } from '../../services/geminiVerification';
+import { registerBackButtonHandler } from '../../services/mobileBridge';
 
 interface VoiceProductModalProps {
   isOpen: boolean;
@@ -54,31 +55,31 @@ interface VoiceProductModalProps {
 const PRESET_PHOTOS: { label: string; url: string; category: CommodityCategory; note: string }[] = [
   {
     label: 'Groundnuts / Peanuts (Bold Kernel)',
-    url: 'https://images.unsplash.com/photo-1567894340315-735d7c361db0?w=800&auto=format&fit=crop&q=80',
+    url: '/products/peanuts.jpg',
     category: 'PEANUTS_OILSEEDS',
     note: 'Grade A Sun-dried pods',
   },
   {
     label: 'Toor Dal (Unpolished Farm Batch)',
-    url: 'https://images.unsplash.com/photo-1585994192701-f1a505c8574a?w=800&auto=format&fit=crop&q=80',
+    url: '/products/toordal.jpg',
     category: 'PULSES_DALS',
     note: 'Zero chemical polish',
   },
   {
     label: 'Byadgi Dry Red Chillies',
-    url: 'https://images.unsplash.com/photo-1588252303782-cb80119abd6d?w=800&auto=format&fit=crop&q=80',
+    url: '/products/byadagi.jpg',
     category: 'DRY_SPICES',
     note: 'Crisp sun-dried whole chillies',
   },
   {
     label: 'White Jowar Grain (Maldandi)',
-    url: 'https://images.unsplash.com/photo-1627834377411-8da5f4f09de8?w=800&auto=format&fit=crop&q=80',
+    url: '/products/jowar.jpg',
     category: 'GRAINS_MILLETS',
     note: 'Pest-free cleaned grain',
   },
   {
     label: 'Organic Ragi / Finger Millet',
-    url: 'https://images.unsplash.com/photo-1607672632458-9eb56696346b?w=800&auto=format&fit=crop&q=80',
+    url: '/products/ragi.jpg',
     category: 'GRAINS_MILLETS',
     note: 'High-calcium native variety',
   },
@@ -89,6 +90,18 @@ export const VoiceProductModal: React.FC<VoiceProductModalProps> = ({ isOpen, on
 
   // Wizard Step State: 1 = Item & Quality Details, 2 = Actual Product Photo
   const [currentStep, setCurrentStep] = useState<1 | 2>(1);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    return registerBackButtonHandler('voice-product-modal', () => {
+      if (currentStep === 2) {
+        setCurrentStep(1);
+        return true;
+      }
+      onClose();
+      return true;
+    });
+  }, [isOpen, currentStep, onClose]);
 
   const [isListening, setIsListening] = useState(false);
   const [speechFeedback, setSpeechFeedback] = useState<string>('');

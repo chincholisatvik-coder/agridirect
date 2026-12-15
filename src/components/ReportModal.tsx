@@ -18,6 +18,7 @@ import {
   PlatformReport,
 } from '../types/agridirect';
 import { sanitizeInput, sanitizeUrl } from '../utils/security';
+import { registerBackButtonHandler } from '../services/mobileBridge';
 
 interface ReportModalProps {
   isOpen: boolean;
@@ -59,8 +60,13 @@ export const ReportModal: React.FC<ReportModalProps> = ({
       setSubmittedSuccess(false);
       setErrorMessage('');
       setIsSubmitting(false);
+
+      return registerBackButtonHandler('report-modal', () => {
+        onClose();
+        return true;
+      });
     }
-  }, [isOpen, defaultTargetType, defaultTargetName]);
+  }, [isOpen, defaultTargetType, defaultTargetName, onClose]);
 
   if (!isOpen) return null;
 

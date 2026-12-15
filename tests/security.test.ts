@@ -15,7 +15,12 @@ import {
   logSocSecurityEvent,
   getSocAuditLogs,
   clearSocAuditLogs,
+  hashPasswordSync,
+  verifyPassword,
+  validatePasswordStrength,
+  safeJsonParse,
 } from '../src/utils/security.ts';
+import { decodeGoogleJwt } from '../src/services/googleAuth.ts';
 
 describe('Cybersecurity & Penetration Vulnerability Testing', () => {
 
@@ -214,6 +219,114 @@ describe('Cybersecurity & Penetration Vulnerability Testing', () => {
       clearFailedAuthAttempts(testIdentity);
       const clearedStatus = isActionLockedOut(testIdentity);
       assert.strictEqual(clearedStatus.locked, false);
+    });
+  });
+
+  describe('6. Cryptographic Password Hashing & Safe Storage', () => {
+    it('should hash passwords into standard 64-character SHA-256 digests', () => {
+      const hash1 = hashPasswordSync('securePassword123');
+      const hash2 = hashPasswordSync('securePassword123');
+      const hashDiff = hashPasswordSync('differentPassword456');
+
+      assert.strictEqual(hash1.length, 64, 'SHA-256 hex string must be 64 characters');
+      assert.strictEqual(hash1, hash2, 'Identical passwords must produce consistent salted hash');
+      assert.notStrictEqual(hash1, hashDiff, 'Different passwords must yield different hashes');
+    });
+
+    it('should verify password against stored SHA-256 hash or legacy seed plaintext', () => {
+      const rawPassword = 'FarmSecurePass2026';
+      const storedHash = hashPasswordSync(rawPassword);
+
+      assert.strictEqual(verifyPassword(rawPassword, storedHash), true, 'Valid password must verify against hash');
+      assert.strictEqual(verifyPassword('WrongPassword', storedHash), false, 'Incorrect password must be rejected');
+      assert.strictEqual(verifyPassword('123', '123'), true, 'Legacy seed plaintext fallback must verify');
+    });
+
+    it('should enforce minimum password strength requirements', () => {
+      assert.strictEqual(validatePasswordStrength('short').valid, false, 'Password < 6 chars must be rejected');
+      assert.strictEqual(validatePasswordStrength('securePass').valid, true, 'Password >= 6 chars must pass');
+    });
+  });
+
+  describe('7. Safe Client Storage Deserialization & Anti-Poisoning', () => {
+    it('should safely parse valid JSON strings', () => {
+      const valid = JSON.stringify({ userId: 'u-1', active: true });
+      const result = safeJsonParse(valid, { fallback: true });
+      assert.deepStrictEqual(result, { userId: 'u-1', active: true });
+    });
+
+    it('should catch corrupt/tampered JSON strings without throwing and return fallback', () => {
+      const corrupted = '{"userId": "u-1", invalid_syntax...';
+      const fallback = [{ id: 'seed-1' }];
+      const result = safeJsonParse(corrupted, fallback);
+
+      assert.deepStrictEqual(result, fallback, 'Corrupt JSON must gracefully return fallback value');
+    });
+  });
+
+  describe('8. OIDC & Google JWT Claim Verification', () => {
+    function createMockJwt(payload: Record<string, any>): string {
+      const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64');
+      const body = Buffer.from(JSON.stringify(payload)).toString('base64');
+      const sig = 'mock_signature';
+      return `${header}.${body}.${sig}`;
+    }
+
+    it('should decode and sanitize authentic Google ID tokens', () => {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const token = createMockJwt({
+        sub: '1092837465',
+        name: 'Ramesh Gowda',
+        email: 'ramesh.farmer@gmail.com',
+        iss: 'https://accounts.google.com',
+        exp: nowSec + 3600,
+        email_verified: true,
+      });
+
+      const profile = decodeGoogleJwt(token);
+      assert.strictEqual(profile.email, 'ramesh.farmer@gmail.com');
+      assert.strictEqual(profile.name, 'Ramesh Gowda');
+      assert.strictEqual(profile.sub, '1092837465');
+    });
+
+    it('should reject expired Google ID tokens', () => {
+      const expiredSec = Math.floor(Date.now() / 1000) - 300; // 5 minutes ago
+      const token = createMockJwt({
+        sub: '1092837465',
+        name: 'Expired User',
+        email: 'expired@gmail.com',
+        iss: 'https://accounts.google.com',
+        exp: expiredSec,
+        email_verified: true,
+      });
+
+      assert.throws(() => decodeGoogleJwt(token), /expired/i);
+    });
+
+    it('should reject untrusted token issuers', () => {
+      const token = createMockJwt({
+        sub: '1092837465',
+        name: 'Hacker User',
+        email: 'hacker@malicious.com',
+        iss: 'https://evil-identity-provider.com',
+        exp: Math.floor(Date.now() / 1000) + 3600,
+        email_verified: true,
+      });
+
+      assert.throws(() => decodeGoogleJwt(token), /untrusted.*issuer/i);
+    });
+
+    it('should reject unverified Google emails', () => {
+      const token = createMockJwt({
+        sub: '1092837465',
+        name: 'Spoofed User',
+        email: 'spoofed@gmail.com',
+        iss: 'https://accounts.google.com',
+        exp: Math.floor(Date.now() / 1000) + 3600,
+        email_verified: false,
+      });
+
+      assert.throws(() => decodeGoogleJwt(token), /not been verified/i);
     });
   });
 

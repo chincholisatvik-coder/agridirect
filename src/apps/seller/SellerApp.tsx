@@ -50,7 +50,7 @@ export const SellerApp: React.FC = () => {
   const totalEarnings = completedOrders.reduce((sum, o) => sum + o.subtotalAmount, 0);
 
   return (
-    <div className="space-y-4 sm:space-y-6 max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-24 sm:pb-8">
+    <div className="space-y-4 sm:space-y-6 max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-32 sm:pb-8">
       {/* Top Banner / Farmer Identity */}
       <div className="bg-gradient-to-r from-emerald-900 via-emerald-800 to-stone-900 text-white rounded-2xl sm:rounded-3xl p-4 sm:p-8 shadow-xl relative overflow-hidden">
         <div className="absolute right-0 top-0 translate-x-8 -translate-y-8 w-64 h-64 bg-emerald-600/20 rounded-full blur-3xl pointer-events-none" />

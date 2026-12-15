@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Agridirect</string>
+    <string name="title_activity_main">Agridirect</string>
+    <string name="package_name">in.agridirect.app</string>
+    <string name="custom_url_scheme">in.agridirect.app</string>
+</resources>

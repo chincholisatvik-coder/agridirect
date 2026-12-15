@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { useAgridirect } from '../../context/AgridirectContext';
 import { Order, Product } from '../../types/agridirect';
+import { registerBackButtonHandler } from '../../services/mobileBridge';
 
 interface EReceiptModalProps {
   order: Order | null;
@@ -33,6 +34,15 @@ export const EReceiptModal: React.FC<EReceiptModalProps> = ({
 }) => {
   const { products, language, t } = useAgridirect();
   const [copied, setCopied] = useState(false);
+
+  React.useEffect(() => {
+    if (isOpen) {
+      return registerBackButtonHandler('ereceipt-modal', () => {
+        onClose();
+        return true;
+      });
+    }
+  }, [isOpen, onClose]);
 
   if (!isOpen || !order) return null;
 

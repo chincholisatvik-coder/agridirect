@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useAgridirect } from '../../context/AgridirectContext';
 import { Product, GroupBuyPool, Order } from '../../types/agridirect';
+import { registerBackButtonHandler } from '../../services/mobileBridge';
 import {
   calculateHaversineDistance,
   calculateDeliveryFee,
@@ -48,6 +49,15 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const [mode, setMode] = useState<'NORMAL' | 'GROUP_BULK'>(initialMode);
   const [fulfillmentType, setFulfillmentType] = useState<'SELF_PICKUP' | 'HOME_DELIVERY'>('HOME_DELIVERY');
   const [quantityKg, setQuantityKg] = useState<number>(5);
+
+  useEffect(() => {
+    if (isOpen) {
+      return registerBackButtonHandler('checkout-modal', () => {
+        onClose();
+        return true;
+      });
+    }
+  }, [isOpen, onClose]);
 
   // Group Pool details
   const [selectedPoolId, setSelectedPoolId] = useState<string>(targetPool?.id || '');

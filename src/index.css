@@ -3,22 +3,62 @@
 @tailwind utilities;
 
 @layer base {
-  html, body {
+  :root {
+    --sat: env(safe-area-inset-top, 0px);
+    --sab: env(safe-area-inset-bottom, 0px);
+    --sal: env(safe-area-inset-left, 0px);
+    --sar: env(safe-area-inset-right, 0px);
+  }
+
+  html {
+    width: 100%;
+    height: 100%;
     overflow-x: hidden;
-    -webkit-tap-highlight-color: transparent;
-    touch-action: manipulation;
+    overflow-y: scroll;
+    -webkit-overflow-scrolling: touch;
   }
 
   body {
+    width: 100%;
+    min-height: 100%;
+    overflow-x: hidden;
+    overflow-y: visible;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y;
+    -webkit-tap-highlight-color: transparent;
     font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     color: #1e293b;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
 
-  /* Form controls text and placeholder legibility */
+  #root {
+    width: 100%;
+    min-height: 100%;
+    display: flex;
+    flex-direction: column;
+    overflow-x: hidden;
+  }
+
+  /* Buttons & touch controls polish */
+  button, [role="button"], a, select, summary {
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Form controls text, placeholder legibility and iOS auto-zoom prevention */
   input, select, textarea {
     color: #0f172a;
+    user-select: auto;
+    -webkit-user-select: auto;
+  }
+
+  /* Ensure inputs are at least 16px on mobile viewports to avoid iOS Safari/WebView zooming */
+  @media screen and (max-width: 768px) {
+    input, select, textarea {
+      font-size: 16px !important;
+    }
   }
 
   select option {
@@ -30,6 +70,31 @@
     color: #64748b !important;
     opacity: 0.9 !important;
   }
+}
+
+/* Safe Area Inset Helpers */
+.pt-safe {
+  padding-top: max(0.5rem, env(safe-area-inset-top, 0px));
+}
+
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
+}
+
+.pl-safe {
+  padding-left: max(0.5rem, env(safe-area-inset-left, 0px));
+}
+
+.pr-safe {
+  padding-right: max(0.5rem, env(safe-area-inset-right, 0px));
+}
+
+.header-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.footer-safe {
+  padding-bottom: max(1.5rem, env(safe-area-inset-bottom, 0px));
 }
 
 /* Atmospheric Agricultural Field Theme Backgrounds with Flawless Contrast */

@@ -13,6 +13,7 @@ import {
   Database,
   Layers,
   Radio,
+  RefreshCw,
 } from 'lucide-react';
 import { useAgridirect } from '../../context/AgridirectContext';
 import { KycVerification } from './KycVerification';
@@ -22,10 +23,23 @@ import { AdminUsersView } from './AdminUsersView';
 import { AdminOrdersView } from './AdminOrdersView';
 import { AdminReportsBanner } from './AdminReportsBanner';
 import { SocAuditLedger } from './SocAuditLedger';
-import { isSupabaseConfigured } from '../../services/supabase';
 
 export const AdminApp: React.FC = () => {
-  const { orders, products, users, pools, reports, openReportsCount, resetToSeedData, t } = useAgridirect();
+  const {
+    orders,
+    products,
+    users,
+    pools,
+    reports,
+    openReportsCount,
+    resetToSeedData,
+    cloudStatus,
+    cloudError,
+    isSyncingCloud,
+    lastCloudSyncAt,
+    refreshFromCloud,
+    t,
+  } = useAgridirect();
   const [activeTab, setActiveTab] = useState<'orders' | 'reports' | 'users' | 'escrow' | 'kyc' | 'compliance' | 'security'>('orders');
 
   // Compute Platform Impact KPIs
@@ -53,10 +67,9 @@ export const AdminApp: React.FC = () => {
   const pendingKycCount = users.filter((u) => u.role === 'FARMER' && !u.isVerified).length;
   // Disputed orders count
   const disputedCount = orders.filter((o) => o.status === 'DISPUTED_FROZEN').length;
-  const isCloudConnected = isSupabaseConfigured();
 
   return (
-    <div className="space-y-4 sm:space-y-6 max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-20 sm:pb-8">
+    <div className="space-y-4 sm:space-y-6 max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-32 sm:pb-8">
       {/* Admin Hero Header */}
       <div className="bg-gradient-to-r from-stone-900 via-stone-800 to-emerald-950 text-white rounded-2xl sm:rounded-3xl p-4 sm:p-8 shadow-xl relative overflow-hidden">
         <div className="relative z-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 sm:gap-6">
@@ -66,11 +79,37 @@ export const AdminApp: React.FC = () => {
                 {t('adminTitle')}
               </span>
 
-              {isCloudConnected && (
+              {cloudStatus === 'connected' && (
                 <span className="inline-flex items-center space-x-1.5 px-2.5 sm:px-3 py-0.5 sm:py-1 bg-emerald-900/80 text-emerald-300 rounded-full text-[11px] sm:text-xs font-bold border border-emerald-500/40 shadow-sm">
                   <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
                   <Database className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Cloud Database: Supabase Live</span>
+                  <span>Supabase Live{lastCloudSyncAt ? ` • ${lastCloudSyncAt}` : ''}</span>
+                </span>
+              )}
+
+              {cloudStatus === 'connecting' && (
+                <span className="inline-flex items-center space-x-1.5 px-2.5 sm:px-3 py-0.5 sm:py-1 bg-amber-900/70 text-amber-200 rounded-full text-[11px] sm:text-xs font-bold border border-amber-500/40 shadow-sm">
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin text-amber-300" />
+                  <span>Connecting to Supabase...</span>
+                </span>
+              )}
+
+              {cloudStatus === 'error' && (
+                <span
+                  className="inline-flex items-center space-x-1.5 px-2.5 sm:px-3 py-0.5 sm:py-1 bg-red-950/90 text-red-200 rounded-full text-[11px] sm:text-xs font-bold border border-red-500/50 shadow-sm"
+                  title={cloudError || 'Supabase sync error'}
+                >
+                  <AlertTriangle className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                  <span className="truncate max-w-[260px] sm:max-w-md">
+                    Supabase Error: {cloudError || 'Connection failed'}
+                  </span>
+                </span>
+              )}
+
+              {cloudStatus === 'unconfigured' && (
+                <span className="inline-flex items-center space-x-1.5 px-2.5 sm:px-3 py-0.5 sm:py-1 bg-stone-800 text-stone-300 rounded-full text-[11px] sm:text-xs font-bold border border-stone-600 shadow-sm">
+                  <Database className="w-3.5 h-3.5 text-stone-400" />
+                  <span>Local Browser Mode (Set VITE_SUPABASE_* for Cloud Sync)</span>
                 </span>
               )}
             </div>
@@ -84,13 +123,26 @@ export const AdminApp: React.FC = () => {
             </p>
           </div>
 
-          <button
-            onClick={resetToSeedData}
-            className="flex items-center space-x-1.5 px-3.5 sm:px-4 py-2 bg-stone-800 hover:bg-stone-700 text-stone-300 hover:text-white rounded-xl text-xs font-semibold border border-stone-700 transition shadow-sm self-start md:self-auto"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>{t('resetSeed')}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2 self-start md:self-auto">
+            <button
+              onClick={() => {
+                void refreshFromCloud();
+              }}
+              disabled={isSyncingCloud}
+              className="flex items-center space-x-1.5 px-3.5 sm:px-4 py-2 bg-emerald-800 hover:bg-emerald-700 disabled:opacity-60 text-white rounded-xl text-xs font-semibold border border-emerald-600/50 transition shadow-sm"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingCloud ? 'animate-spin' : ''}`} />
+              <span>{isSyncingCloud ? 'Syncing...' : 'Sync Cloud'}</span>
+            </button>
+
+            <button
+              onClick={resetToSeedData}
+              className="flex items-center space-x-1.5 px-3.5 sm:px-4 py-2 bg-stone-800 hover:bg-stone-700 text-stone-300 hover:text-white rounded-xl text-xs font-semibold border border-stone-700 transition shadow-sm"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>{t('resetSeed')}</span>
+            </button>
+          </div>
         </div>
       </div>
 

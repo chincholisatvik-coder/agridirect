@@ -14,12 +14,13 @@ import {
   Building,
   ShoppingBag,
   Package,
+  RefreshCw,
 } from 'lucide-react';
 import { useAgridirect } from '../../context/AgridirectContext';
 import { User, UserRole } from '../../types/agridirect';
 
 export const AdminUsersView: React.FC = () => {
-  const { users, products, orders, toggleFarmerKyc, t } = useAgridirect();
+  const { users, products, orders, toggleFarmerKyc, refreshFromCloud, isSyncingCloud, t } = useAgridirect();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedRole, setSelectedRole] = useState<string>('ALL');
@@ -124,16 +125,30 @@ export const AdminUsersView: React.FC = () => {
             </p>
           </div>
 
-          {/* Search Input */}
-          <div className="relative w-full md:w-72">
-            <Search className="absolute left-3 top-2.5 w-4 h-4 text-stone-500" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search by name, phone, or RTC..."
-              className="w-full pl-9 pr-3 py-2 border-2 border-stone-300 rounded-xl text-xs font-bold text-stone-900 focus:outline-none focus:border-emerald-700 bg-white shadow-sm"
-            />
+          {/* Search & Refresh Controls */}
+          <div className="flex items-center gap-2 w-full md:w-auto">
+            <div className="relative flex-1 md:w-72">
+              <Search className="absolute left-3 top-2.5 w-4 h-4 text-stone-500" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search by name, phone, or RTC..."
+                className="w-full pl-9 pr-3 py-2 border-2 border-stone-300 rounded-xl text-xs font-bold text-stone-900 focus:outline-none focus:border-emerald-700 bg-white shadow-sm"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                void refreshFromCloud();
+              }}
+              disabled={isSyncingCloud}
+              className="px-3 py-2 bg-emerald-800 hover:bg-emerald-900 disabled:opacity-60 text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 shrink-0 transition shadow-sm"
+              title="Refresh Users from Supabase"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingCloud ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">Refresh</span>
+            </button>
           </div>
         </div>
 

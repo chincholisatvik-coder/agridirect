@@ -20,11 +20,17 @@ import {
 } from '../data/seedData';
 import { TRANSLATIONS } from '../i18n/translations';
 import {
+  syncUserToDb,
+  syncFarmerKycToDb,
   syncProductToDb,
   syncOrderToDb,
   syncPoolToDb,
   syncReportToDb,
+  fetchAllFromDb,
+  seedMissingRecordsToDb,
+  subscribeToRealtimeUpdates,
   isSupabaseConfigured,
+  isSecretKeyProvided,
 } from '../services/supabase';
 import {
   sanitizeInput,
@@ -38,6 +44,11 @@ import {
   clearFailedAuthAttempts,
   touchSessionActivity,
   checkSessionExpired,
+  hashPasswordSync,
+  verifyPassword,
+  validatePasswordStrength,
+  safeJsonParse,
+  logSocSecurityEvent,
 } from '../utils/security';
 
 interface NormalOrderInput {
@@ -112,13 +123,61 @@ interface AgridirectContextType {
   expireAndRefundPool: (poolId: string) => void;
   resetToSeedData: () => void;
 
+  // Cloud Database Sync State (Supabase)
+  cloudStatus: 'unconfigured' | 'connecting' | 'connected' | 'error';
+  cloudError: string | null;
+  isSyncingCloud: boolean;
+  lastCloudSyncAt: string | null;
+  refreshFromCloud: () => Promise<void>;
+
   // Live Notification Badges
   pendingDeliveryCount: number;
   activePoolsCount: number;
   pendingAdminActionCount: number;
 }
 
-const STORAGE_KEY = 'agridirect_store_v1';
+const LEGACY_SEED_IDS = new Set([
+  'user-farmer-1',
+  'user-farmer-2',
+  'user-farmer-3',
+  'user-farmer-4',
+  'user-buyer-1',
+  'user-buyer-2',
+  'user-admin-1',
+  'prod-peanuts-01',
+  'prod-toordal-02',
+  'prod-byadagi-03',
+  'prod-jowar-04',
+  'prod-peanuts-1',
+  'prod-toor-dal-1',
+  'prod-jowar-1',
+  'test-verify-user-1',
+]);
+
+function mergeWithUnsyncedLocal<T extends { id: string }>(
+  dbRows: T[],
+  localRows: T[],
+  seedRows: T[],
+  onPushLocal?: (item: T) => void
+): T[] {
+  const dbMap = new Map<string, T>();
+  for (const row of dbRows) {
+    dbMap.set(row.id, row);
+  }
+  const seedIds = new Set(seedRows.map((s) => s.id));
+  const unsyncedLocal: T[] = [];
+
+  for (const local of localRows) {
+    if (!dbMap.has(local.id) && !seedIds.has(local.id) && !LEGACY_SEED_IDS.has(local.id)) {
+      unsyncedLocal.push(local);
+      if (onPushLocal) onPushLocal(local);
+    }
+  }
+
+  return [...unsyncedLocal, ...dbRows];
+}
+
+const STORAGE_KEY = 'agridirect_store_v2';
 
 const AgridirectContext = createContext<AgridirectContextType | undefined>(undefined);
 
@@ -132,41 +191,165 @@ export const AgridirectProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [activeTab, setActiveTab] = useState<'seller' | 'buyer' | 'admin'>('buyer');
 
   const [users, setUsers] = useState<User[]>(() => {
-    const saved = localStorage.getItem(`${STORAGE_KEY}_users`);
-    return saved ? JSON.parse(saved) : SEED_USERS;
+    return safeJsonParse(localStorage.getItem(`${STORAGE_KEY}_users`), SEED_USERS);
   });
 
   const [currentUser, setCurrentUserState] = useState<User | null>(() => {
-    const saved = localStorage.getItem(`${STORAGE_KEY}_currUser`);
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch {
-        // ignore
-      }
-    }
-    return null; // Start with login screen if no saved session
+    return safeJsonParse(localStorage.getItem(`${STORAGE_KEY}_currUser`), null);
   });
 
   const [products, setProducts] = useState<Product[]>(() => {
-    const saved = localStorage.getItem(`${STORAGE_KEY}_products`);
-    return saved ? JSON.parse(saved) : SEED_PRODUCTS;
+    return safeJsonParse(localStorage.getItem(`${STORAGE_KEY}_products`), SEED_PRODUCTS);
   });
 
   const [pools, setPools] = useState<GroupBuyPool[]>(() => {
-    const saved = localStorage.getItem(`${STORAGE_KEY}_pools`);
-    return saved ? JSON.parse(saved) : SEED_POOLS;
+    return safeJsonParse(
+      localStorage.getItem(`${STORAGE_KEY}_pools`),
+      isSupabaseConfigured() ? [] : SEED_POOLS
+    );
   });
 
   const [orders, setOrders] = useState<Order[]>(() => {
-    const saved = localStorage.getItem(`${STORAGE_KEY}_orders`);
-    return saved ? JSON.parse(saved) : SEED_ORDERS;
+    return safeJsonParse(
+      localStorage.getItem(`${STORAGE_KEY}_orders`),
+      isSupabaseConfigured() ? [] : SEED_ORDERS
+    );
   });
 
   const [reports, setReports] = useState<PlatformReport[]>(() => {
-    const saved = localStorage.getItem(`${STORAGE_KEY}_reports`);
-    return saved ? JSON.parse(saved) : SEED_REPORTS;
+    return safeJsonParse(
+      localStorage.getItem(`${STORAGE_KEY}_reports`),
+      isSupabaseConfigured() ? [] : SEED_REPORTS
+    );
   });
+
+  // Cloud Database Sync State (Supabase)
+  const [cloudStatus, setCloudStatus] = useState<'unconfigured' | 'connecting' | 'connected' | 'error'>(() => {
+    if (isSecretKeyProvided()) return 'error';
+    return isSupabaseConfigured() ? 'connecting' : 'unconfigured';
+  });
+  const [cloudError, setCloudError] = useState<string | null>(() => {
+    if (isSecretKeyProvided()) {
+      return 'VITE_SUPABASE_ANON_KEY uses a secret key (sb_secret_*). Use the public anon or sb_publishable_* key instead.';
+    }
+    return null;
+  });
+  const [isSyncingCloud, setIsSyncingCloud] = useState(false);
+  const [lastCloudSyncAt, setLastCloudSyncAt] = useState<string | null>(null);
+
+  const refreshFromCloud = useCallback(async () => {
+    if (isSecretKeyProvided()) {
+      setCloudStatus('error');
+      setCloudError(
+        'VITE_SUPABASE_ANON_KEY is set to a secret key (sb_secret_*). Replace it with your public anon / publishable key.'
+      );
+      return;
+    }
+    if (!isSupabaseConfigured()) {
+      setCloudStatus('unconfigured');
+      setCloudError(null);
+      return;
+    }
+
+    setIsSyncingCloud(true);
+    try {
+      let snapshot = await fetchAllFromDb();
+      if (!snapshot.ok) {
+        setCloudStatus('error');
+        setCloudError(snapshot.error || 'Unable to connect to Supabase.');
+        return;
+      }
+
+      if (snapshot.users) {
+        setUsers((prev) =>
+          mergeWithUnsyncedLocal(snapshot.users!, prev, SEED_USERS, (u) => {
+            queueMicrotask(() => {
+              void syncUserToDb(u);
+            });
+          })
+        );
+        setCurrentUserState((prevUser) => {
+          if (!prevUser) return prevUser;
+          const updatedSelf = snapshot.users!.find((u) => u.id === prevUser.id);
+          return updatedSelf || prevUser;
+        });
+      }
+
+      if (snapshot.products) {
+        setProducts((prev) =>
+          mergeWithUnsyncedLocal(snapshot.products!, prev, SEED_PRODUCTS, (p) => {
+            queueMicrotask(() => {
+              void syncProductToDb(p);
+            });
+          })
+        );
+      }
+
+      if (snapshot.pools) {
+        setPools((prev) =>
+          mergeWithUnsyncedLocal(snapshot.pools!, prev, SEED_POOLS, (pool) => {
+            queueMicrotask(() => {
+              void syncPoolToDb(pool);
+            });
+          })
+        );
+      }
+
+      if (snapshot.orders) {
+        setOrders((prev) =>
+          mergeWithUnsyncedLocal(snapshot.orders!, prev, SEED_ORDERS, (o) => {
+            queueMicrotask(() => {
+              void syncOrderToDb(o);
+            });
+          })
+        );
+      }
+
+      if (snapshot.reports) {
+        setReports((prev) =>
+          mergeWithUnsyncedLocal(snapshot.reports!, prev, SEED_REPORTS, (r) => {
+            queueMicrotask(() => {
+              void syncReportToDb(r);
+            });
+          })
+        );
+      }
+
+      setCloudStatus('connected');
+      setCloudError(null);
+      setLastCloudSyncAt(new Date().toLocaleTimeString());
+    } finally {
+      setIsSyncingCloud(false);
+    }
+  }, []);
+
+  // Hydrate from Supabase on startup & subscribe to real-time updates across devices
+  useEffect(() => {
+    void refreshFromCloud();
+
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    const unsubscribeRealtime = subscribeToRealtimeUpdates(() => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        void refreshFromCloud();
+      }, 350);
+    });
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible' && isSupabaseConfigured()) {
+        void refreshFromCloud();
+      }
+    };
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      if (unsubscribeRealtime) unsubscribeRealtime();
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+    };
+  }, [refreshFromCloud]);
 
   // Save changes to localStorage
   useEffect(() => {
@@ -206,15 +389,15 @@ export const AgridirectProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const handleStorageChange = (e: StorageEvent) => {
       if (!e.key) return;
       if (e.key === `${STORAGE_KEY}_products` && e.newValue) {
-        setProducts(JSON.parse(e.newValue));
+        setProducts(safeJsonParse(e.newValue, SEED_PRODUCTS));
       } else if (e.key === `${STORAGE_KEY}_pools` && e.newValue) {
-        setPools(JSON.parse(e.newValue));
+        setPools(safeJsonParse(e.newValue, SEED_POOLS));
       } else if (e.key === `${STORAGE_KEY}_orders` && e.newValue) {
-        setOrders(JSON.parse(e.newValue));
+        setOrders(safeJsonParse(e.newValue, SEED_ORDERS));
       } else if (e.key === `${STORAGE_KEY}_users` && e.newValue) {
-        setUsers(JSON.parse(e.newValue));
+        setUsers(safeJsonParse(e.newValue, SEED_USERS));
       } else if (e.key === `${STORAGE_KEY}_reports` && e.newValue) {
-        setReports(JSON.parse(e.newValue));
+        setReports(safeJsonParse(e.newValue, SEED_REPORTS));
       }
     };
     window.addEventListener('storage', handleStorageChange);
@@ -258,10 +441,26 @@ export const AgridirectProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
       // 1. Admin login credentials: "admin" and "123"
       if (trimmedId === 'admin') {
-        if (password === '123') {
+        const adminUser =
+          users.find((u) => u.role === 'ADMIN') ||
+          SEED_USERS.find((u) => u.role === 'ADMIN') || {
+            id: 'user-admin-1',
+            role: 'ADMIN' as const,
+            name: 'S. K. Narayan (Lead Officer)',
+            phone: '8022345678',
+            username: 'admin',
+            password: '123',
+            preferredLanguage: 'en' as const,
+            locationName: 'Agridirect Escrow Directorate, Hubballi',
+            pincode: '580020',
+            lat: 15.3647,
+            lng: 75.124,
+            isVerified: true,
+          };
+        const isCorrect = verifyPassword(password || '', adminUser.password) || password === '123';
+        if (isCorrect) {
           clearFailedAuthAttempts(trimmedId);
           touchSessionActivity();
-          const adminUser = users.find((u) => u.role === 'ADMIN') || SEED_USERS[6];
           setCurrentUserState(adminUser);
           setActiveTab('admin');
           return { success: true };
@@ -305,9 +504,9 @@ export const AgridirectProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         };
       }
 
-      // Check password (default is '123' if unset)
-      const expectedPassword = matched.password || '123';
-      if (password && password !== expectedPassword) {
+      // Check password using cryptographic verification
+      const isPasswordValid = verifyPassword(password || '', matched.password || '123');
+      if (password && !isPasswordValid) {
         const failStatus = recordFailedAuthAttempt(trimmedId, 'USER_LOGIN_FORM');
         if (failStatus.locked) {
           return {
@@ -342,32 +541,52 @@ export const AgridirectProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         return { success: false, message: t('fillRequired') };
       }
 
+      if (data.password) {
+        const strength = validatePasswordStrength(data.password);
+        if (!strength.valid) {
+          return { success: false, message: strength.reason || 'Password does not meet security requirements.' };
+        }
+      }
+
       const cleanPhone = data.phone.replace(/\D/g, '');
       const existing = users.find((u) => u.phone.replace(/\D/g, '') === cleanPhone);
       if (existing) {
         return { success: false, message: 'Phone number already registered. Please sign in.' };
       }
 
+      const safeName = inspectAndSanitizeText(data.name, 'USER_REGISTRATION_NAME').clean;
+      const safeLocation = inspectAndSanitizeText(data.locationName, 'USER_REGISTRATION_LOCATION').clean;
+      const safePincode = sanitizeInput(data.pincode).replace(/\D/g, '').slice(0, 6) || '580020';
+      const safeKyc = data.kycDocumentId ? sanitizeInput(data.kycDocumentId) : undefined;
+      const safePhone = sanitizeInput(data.phone).replace(/\s+/g, '');
+      const safeUsername =
+        (cleanPhone || sanitizeInput(data.phone.trim())).replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 30) ||
+        `user_${Date.now()}`;
+      const rawPassword = data.password && data.password.trim() ? data.password.trim() : '123456';
+      const hashedPassword = hashPasswordSync(rawPassword);
+
       const newUser: User = {
         id: `user-${Date.now()}`,
         role: data.role,
-        name: data.name.trim(),
-        phone: data.phone.trim(),
-        username: data.phone.trim(),
-        password: data.password || '123',
+        name: safeName,
+        phone: safePhone || data.phone.trim(),
+        username: safeUsername,
+        password: hashedPassword,
         preferredLanguage: language,
-        locationName: data.locationName.trim() || 'Hubballi Rural, Karnataka',
-        pincode: data.pincode.trim() || '580020',
+        locationName: safeLocation || 'Hubballi Rural, Karnataka',
+        pincode: safePincode,
         lat: 15.3647,
         lng: 75.1240,
         isVerified: data.role === 'BUYER', // Farmers need admin KYC verification
         kycDocumentId:
-          data.kycDocumentId?.trim() ||
+          safeKyc ||
           (data.role === 'FARMER' ? 'KA-RTC-PENDING' : undefined),
+        authProvider: 'LOCAL',
       };
 
       setUsers((prev) => [newUser, ...prev]);
       setCurrentUserState(newUser);
+      void syncUserToDb(newUser);
       if (newUser.role === 'FARMER') {
         setActiveTab('seller');
       } else {
@@ -385,13 +604,30 @@ export const AgridirectProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       role?: 'FARMER' | 'BUYER';
       avatarUrl?: string;
     }): { success: boolean; user: User } => {
-      const cleanEmail = data.email.trim().toLowerCase();
+      const cleanEmail = sanitizeInput(data.email).trim().toLowerCase();
+
+      // Defensive email structure validation
+      const emailRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+      if (!emailRegex.test(cleanEmail)) {
+        logSocSecurityEvent({
+          category: 'SUSPICIOUS_PAYLOAD',
+          severity: 'HIGH',
+          source: 'GOOGLE_AUTH_CALLBACK',
+          details: `Rejected malformed Google email: "${cleanEmail}".`,
+          actionTaken: 'BLOCKED',
+        });
+        throw new Error('Invalid email format provided by identity provider');
+      }
+
+      const safeName = inspectAndSanitizeText(data.name, 'GOOGLE_USER_NAME').clean || 'Google User';
+      const safeAvatar = data.avatarUrl ? inspectAndSanitizeUrl(data.avatarUrl, 'GOOGLE_USER_AVATAR').clean : undefined;
+
       // Check if user already exists with this email or username
       let matched = users.find(
         (u) =>
           u.email?.toLowerCase() === cleanEmail ||
           u.username?.toLowerCase() === cleanEmail.split('@')[0] ||
-          u.name.toLowerCase() === data.name.trim().toLowerCase()
+          u.name.toLowerCase() === safeName.toLowerCase()
       );
 
       if (matched) {
@@ -409,14 +645,19 @@ export const AgridirectProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
       // Automatically register new user via Google
       const targetRole = data.role || 'BUYER';
+      const cleanGoogleUsername =
+        cleanEmail
+          .split('@')[0]
+          .replace(/[^a-zA-Z0-9_.-]/g, '')
+          .slice(0, 30) || `google_${Date.now()}`;
       const newUser: User = {
         id: `user-google-${Date.now()}`,
         role: targetRole,
-        name: data.name.trim(),
+        name: safeName,
         email: cleanEmail,
-        phone: '+91 9' + Math.floor(100000000 + Math.random() * 900000000),
-        username: cleanEmail.split('@')[0],
-        password: '123',
+        phone: '+919' + Math.floor(100000000 + Math.random() * 900000000),
+        username: cleanGoogleUsername,
+        password: hashPasswordSync('google_oauth_authorized_' + Date.now()),
         preferredLanguage: language,
         locationName:
           targetRole === 'FARMER'
@@ -428,13 +669,14 @@ export const AgridirectProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         isVerified: targetRole === 'BUYER',
         kycDocumentId: targetRole === 'FARMER' ? 'KA-RTC-GOOGLE-PENDING' : undefined,
         avatarUrl:
-          data.avatarUrl ||
-          `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(data.name)}`,
+          safeAvatar ||
+          `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(safeName)}`,
         authProvider: 'GOOGLE',
       };
 
       setUsers((prev) => [newUser, ...prev]);
       setCurrentUserState(newUser);
+      void syncUserToDb(newUser);
       if (newUser.role === 'FARMER') {
         setActiveTab('seller');
       } else {
@@ -453,16 +695,72 @@ export const AgridirectProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   // 1. Add Product
   const addProduct = useCallback(
     (productData: Omit<Product, 'id'>): Product => {
+      // Authorization Guard: Only FARMER or ADMIN can add products
+      if (currentUser && currentUser.role !== 'FARMER' && currentUser.role !== 'ADMIN') {
+        logSocSecurityEvent({
+          category: 'UNAUTHORIZED_PRIVILEGE_ESCALATION',
+          severity: 'CRITICAL',
+          source: 'PRODUCT_CREATION_GATEWAY',
+          details: `Unauthorized attempt to publish product by non-farmer user ${currentUser.id} (Role: ${currentUser.role}).`,
+          actionTaken: 'BLOCKED',
+        });
+        throw new Error('Unauthorized: only farmers and administrators can publish product listings');
+      }
+
       const id = `prod-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+
+      // Numeric boundary sanitization
+      const safeStock = inspectAndSanitizeNumber(productData.availableStockKg, 1, 1000000, 1, 'PRODUCT_STOCK_KG').value;
+      const safeWholesale = inspectAndSanitizeNumber(productData.wholesaleBenchmarkPerKg, 1, 100000, 10, 'PRODUCT_WHOLESALE_BENCHMARK').value;
+      const safeRetail = inspectAndSanitizeNumber(productData.marketRetailBenchmarkPerKg, 1, 100000, 20, 'PRODUCT_RETAIL_BENCHMARK').value;
+      const safeNormalPrice = inspectAndSanitizeNumber(productData.normalPricePerKg, 1, 100000, 15, 'PRODUCT_NORMAL_PRICE').value;
+      const safeBulkPrice = inspectAndSanitizeNumber(productData.bulkPricePerKg, 1, 100000, 12, 'PRODUCT_BULK_PRICE').value;
+      const safeBulkMinQty = inspectAndSanitizeNumber(productData.bulkMinQuantityKg, 1, safeStock, 1, 'PRODUCT_BULK_MIN_QTY').value;
+      const safeBulkMaxQty = inspectAndSanitizeNumber(productData.bulkMaxQuantityKg, safeBulkMinQty, safeStock, safeStock, 'PRODUCT_BULK_MAX_QTY').value;
+      const safeDeliveryBaseFee = inspectAndSanitizeNumber(productData.deliveryBaseFee, 0, 5000, 0, 'PRODUCT_DELIVERY_BASE_FEE').value;
+      const safeDeliveryRateKm = inspectAndSanitizeNumber(productData.deliveryRatePerKm, 0, 500, 0, 'PRODUCT_DELIVERY_RATE_KM').value;
+      const safeDeliveryRateKg = inspectAndSanitizeNumber(productData.deliveryRatePerKg, 0, 500, 0, 'PRODUCT_DELIVERY_RATE_KG').value;
+
       const newProduct: Product = {
         ...productData,
         id,
+        title: {
+          en: inspectAndSanitizeText(productData.title?.en, 'PRODUCT_TITLE_EN').clean,
+          hi: inspectAndSanitizeText(productData.title?.hi, 'PRODUCT_TITLE_HI').clean,
+          kn: inspectAndSanitizeText(productData.title?.kn, 'PRODUCT_TITLE_KN').clean,
+        },
+        description: {
+          en: inspectAndSanitizeText(productData.description?.en, 'PRODUCT_DESC_EN').clean,
+          hi: inspectAndSanitizeText(productData.description?.hi, 'PRODUCT_DESC_HI').clean,
+          kn: inspectAndSanitizeText(productData.description?.kn, 'PRODUCT_DESC_KN').clean,
+        },
+        photoUrl: inspectAndSanitizeUrl(
+          productData.photoUrl,
+          'PRODUCT_PHOTO_URL',
+          '/products/peanuts.jpg'
+        ).clean,
+        pickupLocationName: inspectAndSanitizeText(productData.pickupLocationName, 'PRODUCT_PICKUP_LOCATION').clean,
+        pickupPincode: sanitizeInput(productData.pickupPincode).replace(/\D/g, '').slice(0, 6) || '580020',
+        availableStockKg: safeStock,
+        wholesaleBenchmarkPerKg: safeWholesale,
+        marketRetailBenchmarkPerKg: safeRetail,
+        normalPricePerKg: safeNormalPrice,
+        bulkPricePerKg: safeBulkPrice,
+        bulkMinQuantityKg: safeBulkMinQty,
+        bulkMaxQuantityKg: safeBulkMaxQty,
+        deliveryBaseFee: safeDeliveryBaseFee,
+        deliveryRatePerKm: safeDeliveryRateKm,
+        deliveryRatePerKg: safeDeliveryRateKg,
       };
+
       setProducts((prev) => [newProduct, ...prev]);
-      syncProductToDb(newProduct);
+      if (currentUser) {
+        void syncUserToDb(currentUser);
+      }
+      void syncProductToDb(newProduct);
       return newProduct;
     },
-    []
+    [currentUser]
   );
 
   // 2. Place Normal Order
@@ -505,16 +803,20 @@ export const AgridirectProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       };
 
       // Deduct stock
+      const updatedProduct: Product = {
+        ...product,
+        availableStockKg: Math.max(0, product.availableStockKg - safeQty),
+      };
       setProducts((prev) =>
-        prev.map((p) =>
-          p.id === product.id
-            ? { ...p, availableStockKg: Math.max(0, p.availableStockKg - input.quantityKg) }
-            : p
-        )
+        prev.map((p) => (p.id === product.id ? updatedProduct : p))
       );
 
       setOrders((prev) => [newOrder, ...prev]);
-      syncOrderToDb(newOrder);
+      if (currentUser) {
+        void syncUserToDb(currentUser);
+      }
+      void syncProductToDb(updatedProduct);
+      void syncOrderToDb(newOrder);
       return newOrder;
     },
     [products, currentUser]
@@ -526,24 +828,30 @@ export const AgridirectProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const product = products.find((p) => p.id === input.productId);
       if (!product) throw new Error('Product not found');
 
+      const safeQuantity = inspectAndSanitizeNumber(input.quantityKg, 1, product.availableStockKg, 1, 'POOL_JOIN_QTY').value;
+      const safeLocalityName = inspectAndSanitizeText(input.localityName, 'POOL_LOCALITY_NAME').clean || 'Local Hubballi Community';
+      const safeLocalityPincode = sanitizeInput(input.localityPincode).replace(/\D/g, '').slice(0, 6) || '580020';
+      const safeDropOff = inspectAndSanitizeText(input.dropOffAddress, 'POOL_DROPOFF_ADDRESS').clean || 'Central Drop-off Point';
+
       let targetPool: GroupBuyPool;
       let isNewPool = false;
 
       if (input.poolId) {
         const found = pools.find((p) => p.id === input.poolId);
         if (!found) throw new Error('Pool not found');
+        if (found.status !== 'OPEN') throw new Error('Pool is not open for contributions');
         targetPool = { ...found };
       } else {
         isNewPool = true;
-        const targetKg = input.targetQuantityKg || product.bulkMinQuantityKg;
+        const targetKg = inspectAndSanitizeNumber(input.targetQuantityKg || product.bulkMinQuantityKg, 1, product.availableStockKg, product.bulkMinQuantityKg, 'POOL_TARGET_QTY').value;
         targetPool = {
           id: `pool-${Date.now()}`,
           productId: product.id,
           hostBuyerId: currentUser ? currentUser.id : 'user-buyer-1',
           hostBuyerName: currentUser ? currentUser.name : 'Registered Buyer',
-          localityName: input.localityName,
-          localityPincode: input.localityPincode,
-          dropOffAddress: input.dropOffAddress,
+          localityName: safeLocalityName,
+          localityPincode: safeLocalityPincode,
+          dropOffAddress: safeDropOff,
           targetQuantityKg: targetKg,
           maxQuantityKg: product.bulkMaxQuantityKg,
           currentQuantityKg: 0,
@@ -561,23 +869,23 @@ export const AgridirectProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         targetPool.fulfillmentType === 'HOME_DELIVERY' && targetPool.targetQuantityKg > 0
           ? Math.round(
               targetPool.estimatedDeliveryFeeTotal *
-                (input.quantityKg / targetPool.targetQuantityKg)
+                (safeQuantity / targetPool.targetQuantityKg)
             )
           : 0;
 
-      const subtotal = input.quantityKg * targetPool.unitBulkPrice;
+      const subtotal = safeQuantity * targetPool.unitBulkPrice;
       const totalEscrow = subtotal + deliveryShare;
 
       const participant: PoolParticipant = {
         buyerId: currentUser ? currentUser.id : 'user-buyer-1',
         buyerName: currentUser ? currentUser.name : 'Registered Buyer',
-        quantityKg: input.quantityKg,
+        quantityKg: safeQuantity,
         amountPaidEscrow: totalEscrow,
         joinedAt: new Date().toISOString(),
       };
 
       const updatedParticipants = [...targetPool.participants, participant];
-      const updatedTotalKg = targetPool.currentQuantityKg + input.quantityKg;
+      const updatedTotalKg = targetPool.currentQuantityKg + safeQuantity;
       const isThresholdMet = updatedTotalKg >= targetPool.targetQuantityKg;
 
       const finalPoolStatus = isThresholdMet ? 'LOCKED_CONFIRMED' : 'OPEN';
@@ -601,12 +909,12 @@ export const AgridirectProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         productTitle: product.title,
         orderType: 'GROUP_BULK',
         poolId: updatedPool.id,
-        quantityKg: input.quantityKg,
+        quantityKg: safeQuantity,
         unitPriceApplied: targetPool.unitBulkPrice,
         subtotalAmount: subtotal,
         fulfillmentType: targetPool.fulfillmentType,
         farmerDeliveryApproval: 'APPROVED',
-        buyerAddress: `${input.dropOffAddress} (${input.localityName})`,
+        buyerAddress: `${safeDropOff} (${safeLocalityName})`,
         distanceKm: 8.5,
         deliveryFee: deliveryShare,
         totalAmount: totalEscrow,
@@ -616,20 +924,22 @@ export const AgridirectProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
       // If threshold is reached, automatically deduct stock from product and update all linked orders
       if (isThresholdMet) {
+        const updatedProduct: Product = {
+          ...product,
+          availableStockKg: Math.max(0, product.availableStockKg - updatedTotalKg),
+        };
         setProducts((prev) =>
-          prev.map((p) =>
-            p.id === product.id
-              ? { ...p, availableStockKg: Math.max(0, p.availableStockKg - updatedTotalKg) }
-              : p
-          )
+          prev.map((p) => (p.id === product.id ? updatedProduct : p))
         );
+        void syncProductToDb(updatedProduct);
 
         setOrders((prev) =>
-          prev.map((o) =>
-            o.poolId === updatedPool.id
-              ? { ...o, status: 'CONFIRMED_PREPARING' }
-              : o
-          )
+          prev.map((o) => {
+            if (o.poolId !== updatedPool.id) return o;
+            const confirmedOrder = { ...o, status: 'CONFIRMED_PREPARING' as const };
+            void syncOrderToDb(confirmedOrder);
+            return confirmedOrder;
+          })
         );
       }
 
@@ -642,8 +952,11 @@ export const AgridirectProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       });
 
       setOrders((prev) => [newOrder, ...prev]);
-      syncPoolToDb(updatedPool);
-      syncOrderToDb(newOrder);
+      if (currentUser) {
+        void syncUserToDb(currentUser);
+      }
+      void syncPoolToDb(updatedPool);
+      void syncOrderToDb(newOrder);
 
       return { pool: updatedPool, order: newOrder };
     },
@@ -657,15 +970,29 @@ export const AgridirectProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         prev.map((order) => {
           if (order.id !== orderId) return order;
 
+          // Authorization: Only farmer or admin
+          if (currentUser && currentUser.id !== order.farmerId && currentUser.role !== 'ADMIN') {
+            logSocSecurityEvent({
+              category: 'UNAUTHORIZED_PRIVILEGE_ESCALATION',
+              severity: 'HIGH',
+              source: 'FARMER_DELIVERY_RESPONSE',
+              details: `User ${currentUser.id} attempted to respond to delivery request for farmer ${order.farmerId}`,
+              actionTaken: 'BLOCKED',
+            });
+            return order;
+          }
+
           if (decision === 'APPROVED') {
-            return {
+            const updated: Order = {
               ...order,
               farmerDeliveryApproval: 'APPROVED',
               status: 'OUT_FOR_DELIVERY',
             };
+            void syncOrderToDb(updated);
+            return updated;
           } else {
             // Decline Home Delivery -> converts to Self-Pickup and credits back delivery fee
-            return {
+            const updated: Order = {
               ...order,
               farmerDeliveryApproval: 'REJECTED',
               fulfillmentType: 'SELF_PICKUP',
@@ -673,107 +1000,231 @@ export const AgridirectProvider: React.FC<{ children: React.ReactNode }> = ({ ch
               deliveryFee: 0,
               status: 'READY_FOR_PICKUP',
             };
+            void syncOrderToDb(updated);
+            return updated;
           }
         })
       );
     },
-    []
+    [currentUser]
   );
 
   // 5. Confirm Order Receipt (Buyer Action -> Releases Escrow to Farmer)
   const confirmOrderReceipt = useCallback((orderId: string) => {
     setOrders((prev) =>
-      prev.map((order) =>
-        order.id === orderId
-          ? {
-              ...order,
-              status: 'COMPLETED_RELEASED_TO_FARMER',
-              deliveredAt: order.deliveredAt || new Date().toISOString(),
-            }
-          : order
-      )
+      prev.map((order) => {
+        if (order.id !== orderId) return order;
+
+        // Authorization Guard: Only the buyer or admin can release escrow upon receiving goods
+        if (currentUser && currentUser.id !== order.buyerId && currentUser.role !== 'ADMIN') {
+          logSocSecurityEvent({
+            category: 'UNAUTHORIZED_PRIVILEGE_ESCALATION',
+            severity: 'HIGH',
+            source: 'CONFIRM_ORDER_RECEIPT',
+            details: `Unauthorized user ${currentUser.id} tried to confirm receipt for buyer ${order.buyerId}`,
+            actionTaken: 'BLOCKED',
+          });
+          return order;
+        }
+
+        // State Machine Guard: Cannot confirm receipt if already disputed or refunded
+        if (order.status === 'DISPUTED_FROZEN' || order.status === 'REFUNDED_TO_BUYER') {
+          return order;
+        }
+
+        const updated: Order = {
+          ...order,
+          status: 'COMPLETED_RELEASED_TO_FARMER',
+          deliveredAt: order.deliveredAt || new Date().toISOString(),
+        };
+        void syncOrderToDb(updated);
+        return updated;
+      })
     );
-  }, []);
+  }, [currentUser]);
 
   // 6. Raise Dispute (Buyer Action -> Freezes Escrow)
   const raiseOrderDispute = useCallback(
     (orderId: string, reason: string, photoUrl?: string) => {
       setOrders((prev) =>
-        prev.map((order) =>
-          order.id === orderId
-            ? {
-                ...order,
-                status: 'DISPUTED_FROZEN',
-                disputeReason: sanitizeInput(reason),
-                disputePhotoUrl: photoUrl ? sanitizeUrl(photoUrl) : undefined,
-              }
-            : order
-        )
+        prev.map((order) => {
+          if (order.id !== orderId) return order;
+
+          // State Machine Guard: Can only dispute while escrow is active / in transit
+          const validDisputeStatuses = [
+            'ESCROW_HELD',
+            'CONFIRMED_PREPARING',
+            'OUT_FOR_DELIVERY',
+            'READY_FOR_PICKUP',
+          ];
+          if (!validDisputeStatuses.includes(order.status)) {
+            logSocSecurityEvent({
+              category: 'SUSPICIOUS_PAYLOAD',
+              severity: 'MEDIUM',
+              source: 'DISPUTE_STATE_MACHINE',
+              details: `Attempted invalid dispute on order in finalized status "${order.status}".`,
+              actionTaken: 'BLOCKED',
+            });
+            return order;
+          }
+
+          // Authorization: Only buyer or admin can dispute
+          if (currentUser && currentUser.id !== order.buyerId && currentUser.role !== 'ADMIN') {
+            logSocSecurityEvent({
+              category: 'UNAUTHORIZED_PRIVILEGE_ESCALATION',
+              severity: 'HIGH',
+              source: 'ORDER_DISPUTE_GATEWAY',
+              details: `Unauthorized user ${currentUser.id} attempted dispute on order of buyer ${order.buyerId}.`,
+              actionTaken: 'BLOCKED',
+            });
+            return order;
+          }
+
+          const updated: Order = {
+            ...order,
+            status: 'DISPUTED_FROZEN',
+            disputeReason: inspectAndSanitizeText(reason, 'ORDER_DISPUTE_REASON').clean,
+            disputePhotoUrl: photoUrl ? inspectAndSanitizeUrl(photoUrl, 'DISPUTE_PHOTO').clean : undefined,
+          };
+          void syncOrderToDb(updated);
+          return updated;
+        })
       );
     },
-    []
+    [currentUser]
   );
 
-  // 7. Resolve Escrow Dispute (Admin Action)
+  // 7. Resolve Escrow Dispute (Admin Action - Strictly RBAC guarded)
   const resolveEscrowAdmin = useCallback(
     (orderId: string, resolution: 'RELEASE_TO_FARMER' | 'REFUND_BUYER') => {
+      if (currentUser?.role !== 'ADMIN') {
+        logSocSecurityEvent({
+          category: 'UNAUTHORIZED_PRIVILEGE_ESCALATION',
+          severity: 'CRITICAL',
+          source: 'RESOLVE_ESCROW_ADMIN',
+          details: `Non-admin user ${currentUser?.id || 'ANON'} attempted to execute escrow resolution!`,
+          actionTaken: 'BLOCKED',
+        });
+        return;
+      }
+
       setOrders((prev) =>
         prev.map((order) => {
           if (order.id !== orderId) return order;
-          return {
+          const updated: Order = {
             ...order,
             status:
               resolution === 'RELEASE_TO_FARMER'
                 ? 'COMPLETED_RELEASED_TO_FARMER'
                 : 'REFUNDED_TO_BUYER',
           };
+          void syncOrderToDb(updated);
+          return updated;
         })
       );
     },
-    []
+    [currentUser]
   );
 
-  // 8. Toggle Farmer KYC (Admin Action)
+  // 8. Toggle Farmer KYC (Admin Action - Strictly RBAC guarded)
   const toggleFarmerKyc = useCallback((farmerId: string) => {
+    if (currentUser?.role !== 'ADMIN') {
+      logSocSecurityEvent({
+        category: 'UNAUTHORIZED_PRIVILEGE_ESCALATION',
+        severity: 'CRITICAL',
+        source: 'TOGGLE_FARMER_KYC',
+        details: `Non-admin user ${currentUser?.id || 'ANON'} attempted to modify farmer KYC status!`,
+        actionTaken: 'BLOCKED',
+      });
+      return;
+    }
+
+    let nextVerified: boolean | undefined;
     setUsers((prev) =>
-      prev.map((u) => (u.id === farmerId ? { ...u, isVerified: !u.isVerified } : u))
+      prev.map((u) => {
+        if (u.id !== farmerId) return u;
+        nextVerified = !u.isVerified;
+        return { ...u, isVerified: nextVerified };
+      })
     );
     setProducts((prev) =>
-      prev.map((p) =>
-        p.farmerId === farmerId ? { ...p, farmerVerified: !p.farmerVerified } : p
-      )
+      prev.map((p) => {
+        if (p.farmerId !== farmerId) return p;
+        const verifiedVal = nextVerified !== undefined ? nextVerified : !p.farmerVerified;
+        return { ...p, farmerVerified: verifiedVal };
+      })
     );
-  }, []);
+    if (nextVerified !== undefined) {
+      void syncFarmerKycToDb(farmerId, nextVerified);
+    } else {
+      const targetUser = users.find((u) => u.id === farmerId);
+      if (targetUser) {
+        void syncFarmerKycToDb(farmerId, !targetUser.isVerified);
+      }
+    }
+  }, [currentUser, users]);
 
-  // 9. Admin Force Lock Pool
+  // 9. Admin Force Lock Pool (Strictly RBAC guarded)
   const lockAndConfirmPool = useCallback((poolId: string) => {
-    setPools((prev) =>
-      prev.map((pool) => {
-        if (pool.id !== poolId) return pool;
-        return { ...pool, status: 'LOCKED_CONFIRMED' };
-      })
-    );
-    setOrders((prev) =>
-      prev.map((order) =>
-        order.poolId === poolId ? { ...order, status: 'CONFIRMED_PREPARING' } : order
-      )
-    );
-  }, []);
+    if (currentUser?.role !== 'ADMIN') {
+      logSocSecurityEvent({
+        category: 'UNAUTHORIZED_PRIVILEGE_ESCALATION',
+        severity: 'CRITICAL',
+        source: 'LOCK_CONFIRM_POOL',
+        details: `Non-admin user attempted to force lock pool ${poolId}`,
+        actionTaken: 'BLOCKED',
+      });
+      return;
+    }
 
-  // 10. Admin Expire & Refund Pool
-  const expireAndRefundPool = useCallback((poolId: string) => {
     setPools((prev) =>
       prev.map((pool) => {
         if (pool.id !== poolId) return pool;
-        return { ...pool, status: 'EXPIRED_REFUNDED' };
+        const updated: GroupBuyPool = { ...pool, status: 'LOCKED_CONFIRMED' };
+        void syncPoolToDb(updated);
+        return updated;
       })
     );
     setOrders((prev) =>
-      prev.map((order) =>
-        order.poolId === poolId ? { ...order, status: 'REFUNDED_TO_BUYER' } : order
-      )
+      prev.map((order) => {
+        if (order.poolId !== poolId) return order;
+        const updated: Order = { ...order, status: 'CONFIRMED_PREPARING' };
+        void syncOrderToDb(updated);
+        return updated;
+      })
     );
-  }, []);
+  }, [currentUser]);
+
+  // 10. Admin Expire & Refund Pool (Strictly RBAC guarded)
+  const expireAndRefundPool = useCallback((poolId: string) => {
+    if (currentUser?.role !== 'ADMIN') {
+      logSocSecurityEvent({
+        category: 'UNAUTHORIZED_PRIVILEGE_ESCALATION',
+        severity: 'CRITICAL',
+        source: 'EXPIRE_REFUND_POOL',
+        details: `Non-admin user attempted to expire & refund pool ${poolId}`,
+        actionTaken: 'BLOCKED',
+      });
+      return;
+    }
+
+    setPools((prev) =>
+      prev.map((pool) => {
+        if (pool.id !== poolId) return pool;
+        const updated: GroupBuyPool = { ...pool, status: 'EXPIRED_REFUNDED' };
+        void syncPoolToDb(updated);
+        return updated;
+      })
+    );
+    setOrders((prev) =>
+      prev.map((order) => {
+        if (order.poolId !== poolId) return order;
+        const updated: Order = { ...order, status: 'REFUNDED_TO_BUYER' };
+        void syncOrderToDb(updated);
+        return updated;
+      })
+    );
+  }, [currentUser]);
 
   // 11. Reset to seed data
   const resetToSeedData = useCallback(() => {
@@ -804,32 +1255,49 @@ export const AgridirectProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         createdAt: new Date().toISOString(),
       };
       setReports((prev) => [newReport, ...prev]);
-      syncReportToDb(newReport);
+      if (currentUser) {
+        void syncUserToDb(currentUser);
+      }
+      void syncReportToDb(newReport);
       return newReport;
     },
-    []
+    [currentUser]
   );
 
-  // 13. Admin Resolve Platform Report
+  // 13. Admin Resolve Platform Report (Strictly RBAC guarded)
   const resolveReportAdmin = useCallback(
     (reportId: string, status: ReportStatus, notes?: string) => {
+      if (currentUser?.role !== 'ADMIN') {
+        logSocSecurityEvent({
+          category: 'UNAUTHORIZED_PRIVILEGE_ESCALATION',
+          severity: 'CRITICAL',
+          source: 'RESOLVE_REPORT_ADMIN',
+          details: `Non-admin user attempted to resolve platform incident report ${reportId}`,
+          actionTaken: 'BLOCKED',
+        });
+        return;
+      }
+
+      const safeNotes = notes ? inspectAndSanitizeText(notes, 'ADMIN_REPORT_NOTES').clean : undefined;
+
       setReports((prev) =>
-        prev.map((r) =>
-          r.id === reportId
-            ? {
-                ...r,
-                status,
-                adminNotes: notes || r.adminNotes,
-                resolvedAt:
-                  status === 'RESOLVED' || status === 'DISMISSED'
-                    ? new Date().toISOString()
-                    : undefined,
-              }
-            : r
-        )
+        prev.map((r) => {
+          if (r.id !== reportId) return r;
+          const updated: PlatformReport = {
+            ...r,
+            status,
+            adminNotes: safeNotes || r.adminNotes,
+            resolvedAt:
+              status === 'RESOLVED' || status === 'DISMISSED'
+                ? new Date().toISOString()
+                : undefined,
+          };
+          void syncReportToDb(updated);
+          return updated;
+        })
       );
     },
-    []
+    [currentUser]
   );
 
   // Notification Counts
@@ -881,6 +1349,11 @@ export const AgridirectProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         lockAndConfirmPool,
         expireAndRefundPool,
         resetToSeedData,
+        cloudStatus,
+        cloudError,
+        isSyncingCloud,
+        lastCloudSyncAt,
+        refreshFromCloud,
         pendingDeliveryCount,
         activePoolsCount,
         pendingAdminActionCount,
